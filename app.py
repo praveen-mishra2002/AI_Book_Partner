@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
+import re
 import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
@@ -10,163 +10,492 @@ from pathlib import Path
 import streamlit as st
 from dotenv import load_dotenv
 
-from book_agents import (
-    MODEL, create_book_brief, create_outline, research_chapter, write_chapter,
-    create_diagram, review_chapter, revise_chapter, safe_slug, save_text,
-)
-from manuscript import compile_docx
-
-load_dotenv()
 ROOT = Path(__file__).parent
 WORKSPACE = ROOT / "workspace"
+load_dotenv(ROOT / ".env")
 
 st.set_page_config(page_title="Agentic AI Book Authoring", page_icon="📚", layout="wide")
 st.title("📚 Agentic AI Book Authoring System")
-st.caption("Local MVP • Research → Outline → Draft → Diagrams → Independent review → DOCX")
+st.caption("Research → Qualify → Draft → Author approval → DOCX")
 
 if not os.getenv("OPENAI_API_KEY"):
-    st.warning("Add OPENAI_API_KEY to your .env file, then restart the app.")
+    st.warning("Add OPENAI_API_KEY to the project .env file, then restart the app.")
     st.stop()
 
-with st.sidebar:
-    st.header("Book setup")
-    title = st.text_input("Working title", "Practical Guide to Agentic AI")
-    concept = st.text_area(
-        "Your base concept",
-        "Explain agentic AI, its architecture, practical use cases, implementation patterns, governance, and examples.",
-        height=160,
+from book_agents import (  # noqa: E402
+    MODEL,
+    create_book_brief,
+    create_diagram,
+    create_outline,
+    qualify_research,
+    research_chapter,
+    review_chapter,
+    revise_chapter,
+    safe_slug,
+    save_text,
+    write_chapter,
+)
+from diagram_renderer import ensure_mermaid_cli, render_mermaid  # noqa: E402
+from manuscript import compile_docx  # noqa: E402
+
+STATE_FILE = "project_state.json"
+
+
+def _state_path(project_dir: Path) -> Path:
+    return project_dir / STATE_FILE
+
+
+def _save_state(project_dir: Path, state: dict) -> None:
+    project_dir.mkdir(parents=True, exist_ok=True)
+    state_path = _state_path(project_dir)
+    temporary_path = state_path.with_suffix(".tmp")
+    temporary_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    temporary_path.replace(state_path)
+    events_path = project_dir / "run_log.json"
+    events_path.write_text(
+        json.dumps({"started_at": state["started_at"], "updated_at": datetime.now(timezone.utc).isoformat(),
+                    "model": MODEL, "status": state["status"], "events": state.get("events", [])},
+                   ensure_ascii=False, indent=2),
+        encoding="utf-8",
     )
-    audience = st.text_input("Target audience", "Professionals and technical managers")
-    tone = st.selectbox("Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"])
-    chapter_count = st.slider("Number of chapters (pilot)", 1, 8, 2)
-    run_button = st.button("Generate book package", type="primary", use_container_width=True)
+
+
+def _load_state(project_dir: Path) -> dict:
+    return json.loads(_state_path(project_dir).read_text(encoding="utf-8"))
+
+
+def _record(state: dict, stage: str, detail: str = "") -> None:
+    state.setdefault("events", []).append({
+        "at": datetime.now(timezone.utc).isoformat(), "stage": stage, "detail": detail,
+    })
+
+
+def _create_project_dir(title: str) -> Path:
+    WORKSPACE.mkdir(parents=True, exist_ok=True)
+    slug = safe_slug(title)
+    project_dir = WORKSPACE / slug
+    if project_dir.exists():
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+        project_dir = WORKSPACE / f"{slug}-{stamp}"
+    for folder in ("research", "chapters", "diagrams", "reviews"):
+        (project_dir / folder).mkdir(parents=True, exist_ok=True)
+    return project_dir
+
+
+def _write_archive(project_dir: Path) -> Path:
+    archive_path = project_dir.with_suffix(".zip")
+    with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
+        for file_path in project_dir.rglob("*"):
+            if file_path.is_file():
+                archive.write(file_path, file_path.relative_to(project_dir.parent))
+    return archive_path
+
+
+def _create_plan(project_dir: Path, state: dict) -> None:
+    state["status"] = "planning"
+    _save_state(project_dir, state)
+    brief = create_book_brief(
+        state["title"], state["concept"], state["audience"], state["tone"],
+        state["chapter_count"], state["research_domain"],
+    )
+    state["brief"] = brief
+    save_text(project_dir / "book_brief.md", brief)
+    _record(state, "book_brief", "complete")
+    _save_state(project_dir, state)
+
+    outline = create_outline(brief, state["chapter_count"])
+    chapters = outline.get("chapters", [])
+    if len(chapters) != state["chapter_count"]:
+        raise ValueError(
+            f"The architect returned {len(chapters)} chapters; "
+            f"the requested count was {state['chapter_count']}. Resume and retry planning."
+        )
+    state["outline"] = outline
+    state["status"] = "ready"
+    save_text(project_dir / "outline.json", json.dumps(outline, ensure_ascii=False, indent=2))
+    _record(state, "outline", "complete")
+    _save_state(project_dir, state)
+
+
+def _refresh_diagram(project_dir: Path, chapter: dict, draft: str, research: str) -> None:
+    chapter_plan = chapter.get("chapter_plan", chapter)
+    number = int(chapter.get("number", chapter_plan.get("number", chapter.get("chapter_index", 0) + 1)))
+    diagram = create_diagram(chapter_plan, draft, research)
+    diagram = re.sub(r"^\s*```(?:mermaid)?\s*|\s*```\s*$", "", diagram, flags=re.I).strip()
+    if not diagram:
+        raise ValueError(f"The diagram agent returned no Mermaid source for chapter {number}.")
+    source_path = project_dir / "diagrams" / f"chapter-{number:02d}.mmd"
+    image_path = project_dir / "diagrams" / f"chapter-{number:02d}.png"
+    save_text(source_path, diagram)
+    render_mermaid(source_path, image_path)
+    chapter["diagram"] = diagram
+    chapter["diagram_image"] = str(image_path)
+
+
+def _prepare_chapter(project_dir: Path, state: dict) -> None:
+    index = int(state["next_chapter_index"])
+    if index >= len(state["outline"]["chapters"]):
+        state["status"] = "completed"
+        _save_state(project_dir, state)
+        return
+
+    chapter_plan = state["outline"]["chapters"][index]
+    number = int(chapter_plan.get("number", index + 1))
+    pending = state.get("in_progress")
+    if not pending or pending.get("chapter_index") != index:
+        pending = {"chapter_index": index, "chapter_plan": chapter_plan}
+        state["in_progress"] = pending
+    pending.setdefault("number", number)
+    pending.setdefault("title", chapter_plan.get("title", f"Chapter {number}"))
+    state["status"] = "preparing_chapter"
+    _save_state(project_dir, state)
+
+    if "research" not in pending:
+        pending["research"] = research_chapter(state["brief"], chapter_plan)
+        save_text(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"])
+        _record(state, "research", f"chapter {number}")
+        _save_state(project_dir, state)
+
+    if "qualification" not in pending:
+        qualification = qualify_research(state["brief"], chapter_plan, pending["research"])
+        max_refinements = max(0, int(os.getenv("MAX_RESEARCH_REFINEMENTS", "1")))
+        refinement = 0
+        while str(qualification.get("overall_status", "REVISE")).upper() != "PASS" and refinement < max_refinements:
+            pending["qualification"] = qualification
+            pending["research"] = research_chapter(state["brief"], chapter_plan, qualification)
+            save_text(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"])
+            _save_state(project_dir, state)
+            qualification = qualify_research(state["brief"], chapter_plan, pending["research"])
+            refinement += 1
+        pending["qualification"] = qualification
+        save_text(
+            project_dir / "research" / f"chapter-{number:02d}-qualification.json",
+            json.dumps(qualification, ensure_ascii=False, indent=2),
+        )
+        _record(state, "research_qualification", f"chapter {number}: {qualification.get('overall_status', 'REVIEW')}")
+        _save_state(project_dir, state)
+
+    if "draft" not in pending:
+        pending["draft"] = write_chapter(
+            state["brief"], chapter_plan, pending["research"], pending["qualification"],
+        )
+        save_text(project_dir / "chapters" / f"chapter-{number:02d}.md", pending["draft"])
+        _save_state(project_dir, state)
+
+    if "review" not in pending:
+        pending["review"] = review_chapter(
+            state["brief"], chapter_plan, pending["research"], pending["draft"], pending["qualification"],
+        )
+        for _ in range(max(0, int(os.getenv("MAX_REVISION_ROUNDS", "1")))):
+            if str(pending["review"].get("overall_status", "")).upper() == "PASS":
+                break
+            pending["draft"] = revise_chapter(
+                state["brief"], chapter_plan, pending["research"], pending["draft"], pending["review"],
+            )
+            save_text(project_dir / "chapters" / f"chapter-{number:02d}.md", pending["draft"])
+            _save_state(project_dir, state)
+            pending["review"] = review_chapter(
+                state["brief"], chapter_plan, pending["research"], pending["draft"], pending["qualification"],
+            )
+        pending["review_text"] = json.dumps(pending["review"], ensure_ascii=False, indent=2)
+        save_text(project_dir / "reviews" / f"chapter-{number:02d}-review.json", pending["review_text"])
+        _save_state(project_dir, state)
+
+    if "diagram" not in pending:
+        _refresh_diagram(project_dir, pending, pending["draft"], pending["research"])
+        _save_state(project_dir, state)
+
+    pending["number"] = number
+    pending["title"] = chapter_plan.get("title", f"Chapter {number}")
+    pending["status"] = "awaiting_author"
+    pending["qualification_text"] = json.dumps(pending["qualification"], ensure_ascii=False, indent=2)
+    state["chapters"].append(pending)
+    state.pop("in_progress", None)
+    state["status"] = "awaiting_author"
+    _record(state, "chapter_ready_for_author", f"chapter {number}")
+    _save_state(project_dir, state)
+    _write_archive(project_dir)
+
+
+def _save_chapter_review(project_dir: Path, state: dict, chapter: dict, edited_draft: str) -> None:
+    chapter["draft"] = edited_draft
+    chapter["draft_revision"] = int(chapter.get("draft_revision", 0)) + 1
+    save_text(project_dir / "chapters" / f"chapter-{chapter['number']:02d}.md", edited_draft)
+    _save_state(project_dir, state)
+    chapter["review"] = review_chapter(
+        state["brief"], chapter["chapter_plan"], chapter["research"], edited_draft, chapter["qualification"],
+    )
+    chapter["review_text"] = json.dumps(chapter["review"], ensure_ascii=False, indent=2)
+    _save_state(project_dir, state)
+    _refresh_diagram(project_dir, chapter, edited_draft, chapter["research"])
+    save_text(project_dir / "chapters" / f"chapter-{chapter['number']:02d}.md", edited_draft)
+    save_text(project_dir / "reviews" / f"chapter-{chapter['number']:02d}-review.json", chapter["review_text"])
+    _record(state, "author_draft_updated", f"chapter {chapter['number']} re-reviewed; diagram refreshed")
+    _save_state(project_dir, state)
+    _write_archive(project_dir)
+
+
+def _compile_approved(project_dir: Path, state: dict) -> Path:
+    approved = [chapter for chapter in state["chapters"] if chapter.get("status") == "approved"]
+    docx_path = project_dir / "manuscript.docx"
+    if approved:
+        compile_docx(state["title"], state["brief"], approved, docx_path)
+    return docx_path
+
+
+def _discover_projects() -> list[Path]:
+    if not WORKSPACE.exists():
+        return []
+    projects = []
+    for state_path in WORKSPACE.glob(f"*/{STATE_FILE}"):
+        try:
+            projects.append(state_path.parent)
+        except OSError:
+            continue
+    return sorted(projects, key=lambda path: path.stat().st_mtime, reverse=True)
+
+
+with st.sidebar:
+    st.header("Start a book")
+    with st.form("new_book_form"):
+        title = st.text_input("Working title", "Practical Guide to Agentic AI")
+        concept = st.text_area(
+            "Book purpose and concept",
+            "Explain agentic AI, its architecture, practical use cases, implementation patterns, governance, and examples.",
+            height=120,
+        )
+        research_domain = st.text_input("Research domain and subject", "Artificial intelligence: agentic AI systems")
+        audience = st.text_input("Target audience", "Professionals and technical managers")
+        tone = st.selectbox(
+            "Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
+        )
+        chapter_count = st.slider("Number of chapters", 1, 8, 2)
+        start_button = st.form_submit_button("Create book project", type="primary", use_container_width=True)
+
     st.caption(f"Model configured: `{MODEL}`")
     st.caption("API usage may incur charges.")
+    saved_projects = _discover_projects()
+    if saved_projects:
+        st.divider()
+        st.subheader("Resume a project")
+        project_labels = {}
+        for project_path in saved_projects:
+            try:
+                project_state = _load_state(project_path)
+                label = f"{project_state.get('title', project_path.name)} · {project_state.get('status', 'saved')}"
+            except (OSError, ValueError, KeyError):
+                label = f"{project_path.name} · unreadable checkpoint"
+            project_labels[str(project_path)] = label
+        selected_project = st.selectbox(
+            "Saved projects", list(project_labels), format_func=lambda key: project_labels[key],
+        )
+        if st.button("Resume selected project", use_container_width=True):
+            st.session_state["active_project_dir"] = selected_project
+            st.rerun()
 
-st.info("The app creates a draft package. Review the outline and all claims before publication. AI review is not a plagiarism certificate.")
+st.info("Each chapter is saved as a checkpoint. The next chapter starts only after you approve the current chapter.")
 
-if run_button:
-    if not title.strip() or not concept.strip():
-        st.error("Please provide a working title and base concept.")
+if start_button:
+    if not title.strip() or not concept.strip() or not research_domain.strip():
+        st.error("Please provide a working title, book concept, and research domain/subject.")
+        st.stop()
+    try:
+        ensure_mermaid_cli()
+    except RuntimeError as exc:
+        st.error(str(exc))
+        st.stop()
+    project_dir = _create_project_dir(title)
+    state = {
+        "schema_version": 1,
+        "title": title.strip(),
+        "concept": concept.strip(),
+        "research_domain": research_domain.strip(),
+        "audience": audience.strip(),
+        "tone": tone,
+        "chapter_count": chapter_count,
+        "started_at": datetime.now(timezone.utc).isoformat(),
+        "status": "initializing",
+        "brief": "",
+        "outline": {},
+        "next_chapter_index": 0,
+        "chapters": [],
+        "events": [],
+    }
+    st.session_state["active_project_dir"] = str(project_dir)
+    _save_state(project_dir, state)
+    try:
+        with st.spinner("Creating book brief and chapter plan…"):
+            _create_plan(project_dir, state)
+        with st.spinner("Researching and drafting chapter 1 for your review…"):
+            _prepare_chapter(project_dir, state)
+        st.rerun()
+    except Exception as exc:
+        state["status"] = "error"
+        state["last_error"] = str(exc)
+        _record(state, "generation_error", str(exc))
+        _save_state(project_dir, state)
+        st.error(f"Project checkpoint saved, but generation stopped: {exc}")
+
+active_project_dir = st.session_state.get("active_project_dir")
+if active_project_dir:
+    project_dir = Path(active_project_dir)
+    try:
+        state = _load_state(project_dir)
+    except (OSError, ValueError) as exc:
+        st.error(f"Could not read project checkpoint: {exc}")
         st.stop()
 
-    project = WORKSPACE / safe_slug(title)
-    if project.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        project = WORKSPACE / f"{safe_slug(title)}-{stamp}"
-    for folder in ["research", "chapters", "diagrams", "reviews"]:
-        (project / folder).mkdir(parents=True, exist_ok=True)
+    st.header(state.get("title", project_dir.name))
+    st.caption(f"Project folder: `{project_dir}` · Status: **{state.get('status', 'unknown')}**")
 
-    log = {"started_at": datetime.now(timezone.utc).isoformat(), "model": MODEL, "events": []}
-    progress = st.progress(0, text="Creating book brief…")
-    status = st.empty()
+    if not state.get("outline"):
+        st.warning("Book planning did not finish. The project inputs are saved; retry the brief and outline.")
+        if st.button("Retry book planning"):
+            try:
+                with st.spinner("Creating book brief and chapter plan…"):
+                    _create_plan(project_dir, state)
+                    _prepare_chapter(project_dir, state)
+                st.rerun()
+            except Exception as exc:
+                state["status"] = "error"
+                state["last_error"] = str(exc)
+                _save_state(project_dir, state)
+                st.error(f"Planning stopped: {exc}")
+        st.stop()
 
-    try:
-        brief = create_book_brief(title, concept, audience, tone, chapter_count)
-        save_text(project / "book_brief.md", brief)
-        log["events"].append({"stage": "book_brief", "status": "complete"})
-        progress.progress(10, text="Planning chapters…")
+    with st.expander("Book brief and chapter plan", expanded=False):
+        st.markdown(state["brief"])
+        for outline_chapter in state["outline"].get("chapters", []):
+            st.markdown(
+                f"**Chapter {outline_chapter.get('number')}: {outline_chapter.get('title')}** — "
+                f"{outline_chapter.get('purpose', '')}"
+            )
 
-        outline = create_outline(brief, chapter_count)
-        save_text(project / "outline.json", json.dumps(outline, ensure_ascii=False, indent=2))
-        log["events"].append({"stage": "outline", "status": "complete"})
-        progress.progress(18, text="Producing chapters…")
+    current_index = int(state.get("next_chapter_index", 0))
+    current_is_prepared = (
+        current_index < len(state.get("chapters", []))
+        and state["chapters"][current_index].get("status") == "awaiting_author"
+    )
+    if current_index < len(state["outline"].get("chapters", [])) and not current_is_prepared:
+        number = current_index + 1
+        st.warning(f"Chapter {number} is ready to prepare, or can be retried from its saved checkpoint.")
+        if st.button(f"Prepare chapter {number} for review", type="primary"):
+            try:
+                ensure_mermaid_cli()
+                with st.spinner(f"Researching, qualifying, drafting, and reviewing chapter {number}…"):
+                    _prepare_chapter(project_dir, state)
+                st.rerun()
+            except Exception as exc:
+                state["status"] = "error"
+                state["last_error"] = str(exc)
+                _save_state(project_dir, state)
+                st.error(f"Chapter preparation stopped. The checkpoint is saved: {exc}")
 
-        completed = []
-        max_revisions = int(os.getenv("MAX_REVISION_ROUNDS", "1"))
-        chapter_items = outline.get("chapters", [])
-        if not chapter_items:
-            raise ValueError("The outline agent returned no chapters.")
+    if current_is_prepared:
+        chapter = state["chapters"][current_index]
+        st.subheader(f"Author review — Chapter {chapter['number']}: {chapter['title']}")
+        qualification_status = str(chapter["qualification"].get("overall_status", "REVIEW")).upper()
+        review_status = str(chapter["review"].get("overall_status", "REVIEW")).upper()
+        if qualification_status != "PASS":
+            st.warning("The research qualifier found unresolved evidence concerns. Review its report before approval.")
+        if review_status != "PASS":
+            st.warning("The AI review recommends revision. You may request a revision or make the final author decision.")
 
-        for idx, chapter in enumerate(chapter_items):
-            num = int(chapter.get("number", idx + 1))
-            status.markdown(f"**Chapter {num}/{len(chapter_items)}:** {chapter.get('title', 'Untitled')}")
-            research = research_chapter(brief, chapter)
-            save_text(project / "research" / f"chapter-{num:02d}-research.md", research)
+        with st.form(f"chapter_review_{chapter['number']}_{chapter.get('draft_revision', 0)}"):
+            edited_draft = st.text_area("Chapter draft (you may edit directly)", chapter["draft"], height=520)
+            author_feedback = st.text_area("Revision instructions for the Writer agent", height=100)
+            action_columns = st.columns(3)
+            save_edits = action_columns[0].form_submit_button("Save edits and re-review")
+            request_revision = action_columns[1].form_submit_button("Apply feedback and re-review")
+            approve_chapter = action_columns[2].form_submit_button("Approve chapter and continue", type="primary")
 
-            draft = write_chapter(brief, chapter, research)
-            save_text(project / "chapters" / f"chapter-{num:02d}.md", draft)
+        if save_edits:
+            if not edited_draft.strip():
+                st.error("The chapter draft cannot be empty.")
+            else:
+                try:
+                    ensure_mermaid_cli()
+                    with st.spinner("Re-reviewing the edited chapter and refreshing its diagram…"):
+                        _save_chapter_review(project_dir, state, chapter, edited_draft)
+                    st.success("Edits saved, review refreshed, and diagram regenerated. Review the updated version before approval.")
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not save and review the edits: {exc}")
+        elif request_revision:
+            if not author_feedback.strip():
+                st.error("Add revision instructions before requesting a rewrite.")
+            else:
+                try:
+                    ensure_mermaid_cli()
+                    with st.spinner("Revising the chapter, reviewing it, and refreshing its diagram…"):
+                        review_context = dict(chapter["review"])
+                        review_context["author_feedback"] = author_feedback.strip()
+                        revised = revise_chapter(
+                            state["brief"], chapter["chapter_plan"], chapter["research"],
+                            edited_draft, review_context,
+                        )
+                        chapter["revision_count"] = int(chapter.get("revision_count", 0)) + 1
+                        _save_chapter_review(project_dir, state, chapter, revised)
+                    st.rerun()
+                except Exception as exc:
+                    st.error(f"Could not revise the chapter: {exc}")
+        elif approve_chapter:
+            if not edited_draft.strip():
+                st.error("The chapter draft cannot be empty.")
+            elif edited_draft != chapter["draft"]:
+                st.warning("Your editor contains unsaved changes. Save and re-review them before approving.")
+            else:
+                chapter["status"] = "approved"
+                state["next_chapter_index"] = current_index + 1
+                state["status"] = "chapter_approved"
+                _record(state, "author_approved_chapter", f"chapter {chapter['number']}")
+                _save_state(project_dir, state)
+                _compile_approved(project_dir, state)
+                _write_archive(project_dir)
+                if state["next_chapter_index"] < len(state["outline"]["chapters"]):
+                    next_number = state["next_chapter_index"] + 1
+                    try:
+                        with st.spinner(f"Chapter {chapter['number']} approved. Preparing chapter {next_number}…"):
+                            _prepare_chapter(project_dir, state)
+                    except Exception as exc:
+                        state["status"] = "chapter_approved_next_pending"
+                        state["last_error"] = str(exc)
+                        _save_state(project_dir, state)
+                        st.error(f"Chapter {chapter['number']} is approved. Chapter {next_number} can be retried: {exc}")
+                else:
+                    state["status"] = "completed"
+                    state["finished_at"] = datetime.now(timezone.utc).isoformat()
+                    _record(state, "book_completed", "all chapters approved")
+                    _save_state(project_dir, state)
+                    _compile_approved(project_dir, state)
+                    _write_archive(project_dir)
+                st.rerun()
 
-            diagram = create_diagram(chapter, draft, research)
-            diagram = diagram.replace("```mermaid", "").replace("```", "").strip()
-            save_text(project / "diagrams" / f"chapter-{num:02d}.mmd", diagram)
+        chapter_tabs = st.tabs(["Research", "Qualification", "Diagram", "Review"])
+        with chapter_tabs[0]:
+            st.markdown(chapter["research"])
+        with chapter_tabs[1]:
+            st.json(chapter["qualification"])
+        with chapter_tabs[2]:
+            if Path(chapter["diagram_image"]).is_file():
+                st.image(chapter["diagram_image"], caption=f"Chapter {chapter['number']} diagram")
+            st.code(chapter["diagram"], language="mermaid")
+        with chapter_tabs[3]:
+            st.json(chapter["review"])
 
-            review = review_chapter(brief, chapter, research, draft)
-            for round_num in range(max_revisions):
-                if str(review.get("overall_status", "")).upper() == "PASS":
-                    break
-                draft = revise_chapter(brief, chapter, research, draft, review)
-                save_text(project / "chapters" / f"chapter-{num:02d}.md", draft)
-                review = review_chapter(brief, chapter, research, draft)
-            review_text = json.dumps(review, ensure_ascii=False, indent=2)
-            save_text(project / "reviews" / f"chapter-{num:02d}-review.json", review_text)
-
-            completed.append({
-                "number": num,
-                "title": chapter.get("title", f"Chapter {num}"),
-                "draft": draft,
-                "research": research,
-                "diagram": diagram,
-                "review": review,
-                "review_text": review_text,
-            })
-            progress.progress(18 + int(72 * (idx + 1) / len(chapter_items)), text=f"Completed chapter {num}")
-
-        compile_docx(title, brief, completed, project / "manuscript.docx")
-        log["finished_at"] = datetime.now(timezone.utc).isoformat()
-        log["events"].append({"stage": "assembly", "status": "complete"})
-        save_text(project / "run_log.json", json.dumps(log, ensure_ascii=False, indent=2))
-
-        # Create portable project archive.
-        archive = project.with_suffix(".zip")
-        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-            for path in project.rglob("*"):
-                if path.is_file():
-                    zf.write(path, path.relative_to(project.parent))
-
-        st.session_state["project_dir"] = str(project)
-        st.session_state["archive_path"] = str(archive)
-        st.session_state["chapters"] = completed
-        st.session_state["brief"] = brief
-        st.session_state["outline"] = outline
-        progress.progress(100, text="Book package created")
-        status.success("Draft package created. Review the results below before publication.")
-    except Exception as exc:
-        st.error(f"Generation stopped: {exc}")
-        st.exception(exc)
-
-if "outline" in st.session_state:
-    st.subheader("Book brief")
-    st.markdown(st.session_state["brief"])
-    st.subheader("Chapter plan")
-    for ch in st.session_state["outline"].get("chapters", []):
-        with st.expander(f"Chapter {ch.get('number')}: {ch.get('title')}"):
-            st.write("**Purpose:**", ch.get("purpose", ""))
-            st.write("**Context:**", ch.get("context", ""))
-            st.write("**Objectives:**", ch.get("learning_objectives", []))
-            st.write("**Sections:**", ch.get("sections", []))
-
-    st.subheader("Drafts and quality reports")
-    for ch in st.session_state.get("chapters", []):
-        with st.expander(f"Chapter {ch['number']}: {ch['title']} — {ch['review'].get('overall_status', 'REVIEW')}"):
-            tab1, tab2, tab3, tab4 = st.tabs(["Draft", "Research", "Diagram", "Review"])
-            with tab1:
-                st.markdown(ch["draft"])
-            with tab2:
-                st.markdown(ch["research"])
-            with tab3:
-                st.code(ch["diagram"], language="mermaid")
-            with tab4:
-                st.json(ch["review"])
-
-    project_dir = Path(st.session_state["project_dir"])
-    archive_path = Path(st.session_state["archive_path"])
+    if state.get("status") == "completed":
+        st.success("All chapters have been approved. The manuscript and project archive are ready.")
     docx_path = project_dir / "manuscript.docx"
-    st.subheader("Downloads")
-    c1, c2 = st.columns(2)
-    with c1:
-        st.download_button("Download manuscript DOCX", docx_path.read_bytes(), file_name="manuscript.docx",
-                           mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document")
-    with c2:
-        st.download_button("Download complete project ZIP", archive_path.read_bytes(), file_name=archive_path.name,
-                           mime="application/zip")
+    archive_path = project_dir.with_suffix(".zip")
+    if docx_path.is_file() or archive_path.is_file():
+        download_columns = st.columns(2)
+        if docx_path.is_file():
+            download_columns[0].download_button(
+                "Download approved manuscript DOCX", docx_path.read_bytes(), file_name="manuscript.docx",
+                mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        if archive_path.is_file():
+            download_columns[1].download_button(
+                "Download project checkpoint ZIP", archive_path.read_bytes(), file_name=archive_path.name,
+                mime="application/zip",
+            )

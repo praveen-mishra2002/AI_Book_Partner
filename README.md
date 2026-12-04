@@ -1,129 +1,121 @@
 # Agentic AI Book Authoring System — Local MVP
 
-A Python starter application that takes an author's book concept and produces:
-- a book brief and chapter outline,
-- research notes with web-search-enabled source discovery,
-- chapter drafts,
-- Mermaid diagrams,
-- independent review reports,
-- a compiled DOCX manuscript and project artifacts.
+A local, human-in-the-loop Streamlit application that helps an author develop a researched book manuscript. The app creates a book brief and outline, researches and qualifies evidence chapter by chapter, drafts and reviews each chapter, renders Mermaid diagrams, and assembles approved chapters into a DOCX.
 
-This is a **human-in-the-loop MVP**, not a plagiarism-certification system. AI reviews are fallible; citations and similarity risks require verification before publication.
+AI research qualification and review are fallible. Authors must verify sources, claims, and similarity risks before publication; this application is not a plagiarism-certification system.
 
-## Architecture
+## Workflow
 
 ```text
-Author input
-   |
-   v
+Author inputs
+    |
+    v
 Book Director -> Book Architect
-                    |
-                    v
-              Research Agent (web search)
-                    |
-                    v
-              Chapter Writer
-                 /      \
-                v        v
-         Diagram Agent  Review Agents
-                \        /
-                 v      v
-              Revision loop (bounded)
-                    |
-                    v
-          Manuscript assembler (DOCX)
+                       |
+                       v
+                Research Agent
+                       |
+                       v
+             Research Qualifier <--> Research Agent
+                       |
+                       v
+                Chapter Writer
+                       |
+                       v
+        AI Review -> bounded AI revision
+                       |
+                       v
+       Diagram Agent -> Mermaid CLI -> PNG
+                       |
+                       v
+           Author review checkpoint
+             /                  \
+       request revision        approve
+             |                    |
+             +--> revise,         +--> save approval,
+                  re-review,           prepare next chapter
+                  regenerate diagram
+                                      |
+                                      v
+                             DOCX and project ZIP
 ```
 
-Each role is a separately prompted agent function. The first version deliberately uses a controlled Python workflow rather than letting agents autonomously call one another. This makes it easier to test, trace, and debug.
+Each specialist is a separately prompted function coordinated by a deterministic Python workflow. Research qualification independently checks source identity and claim support with web search, then returns findings to the researcher for a bounded refinement attempt. A non-passing qualification is shown to the author and remains a visible publication risk.
+
+The application stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. Each chapter is presented to the author before the next chapter is prepared. The author can edit the draft directly, request an agent revision, or approve it. Approval advances the checkpoint. Saved projects can be resumed from the sidebar after restarting Streamlit.
 
 ## Requirements
 
 - Python 3.11+
-- An OpenAI API key with access to a model that supports the Responses API and web search.
-- Internet access for research.
+- Node.js and npm
+- Mermaid CLI (`mmdc`)
+- OpenAI API key with access to a Responses API model and web search
+- Internet access for model calls, research, and source qualification
 
 ## Install
 
-### macOS / Linux
-```bash
-cd agentic_book_authoring_mvp
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env
-# Add OPENAI_API_KEY to .env
-streamlit run app.py
-```
-
 ### Windows PowerShell
+
 ```powershell
-cd agentic_book_authoring_mvp
 py -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
-Copy-Item .env.example .env
+npm install -g @mermaid-js/mermaid-cli
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Add OPENAI_API_KEY to .env
 streamlit run app.py
 ```
 
-## Run
+### macOS / Linux
 
-1. Enter the working title, concept, audience, tone, and desired number of chapters.
-2. Click **Generate book package**.
-3. Review the outline and chapter drafts in the app.
-4. Download the ZIP of project artifacts and the assembled DOCX.
+```bash
+python -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+npm install -g @mermaid-js/mermaid-cli
+[ -f .env ] || cp .env.example .env
+# Add OPENAI_API_KEY to .env
+streamlit run app.py
+```
 
-Generated artifacts are saved under `workspace/<project-slug>/`:
-- `book_brief.md`
-- `outline.json`
-- `research/`
-- `chapters/`
-- `diagrams/`
-- `reviews/`
-- `manuscript.docx`
-- `run_log.json`
+Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before starting a book so it does not spend API calls on a workflow that cannot render figures.
+
+## Use
+
+1. Enter the working title, book purpose/concept, research domain and subject, audience, tone, and chapter count.
+2. Click **Create book project**. The app generates the brief and outline, then prepares the first chapter.
+3. Review the chapter draft, research dossier, qualification report, rendered diagram, and AI review.
+4. Edit the text and choose **Save edits and re-review**, request changes with **Apply feedback and re-review**, or **Approve chapter and continue**.
+5. Repeat until all chapters are approved. Download the approved manuscript DOCX and project checkpoint ZIP.
+6. To continue later, choose the saved project in the sidebar and click **Resume selected project**.
+
+Generated artifacts are stored under `workspace/<project-slug>/`:
+
+- `project_state.json` and `run_log.json`
+- `book_brief.md` and `outline.json`
+- `research/` — research dossiers and qualification reports
+- `chapters/` — chapter drafts
+- `diagrams/` — Mermaid source and rendered PNGs
+- `reviews/` — AI review reports
+- `manuscript.docx` — chapters approved so far (final after all approvals)
+- `workspace/<project-slug>.zip` — portable project checkpoint archive
 
 ## Configuration
 
 Set these in `.env`:
+
 - `OPENAI_API_KEY` — required
-- `OPENAI_MODEL` — defaults to `gpt-4.1` in this starter; change to a model available to your API account.
-- `MAX_REVISION_ROUNDS` — defaults to `1`
+- `OPENAI_MODEL` — defaults to `gpt-4.1-mini`; select a Responses API model enabled for your account
+- `MAX_REVISION_ROUNDS` — AI review revision attempts per chapter; defaults to `1`
+- `MAX_RESEARCH_REFINEMENTS` — research improvements requested after qualification; defaults to `1`
 
-If the configured model is unavailable to your API account, set `OPENAI_MODEL` to an available Responses API model.
+Restart Streamlit after changing `.env`. The API client is initialized when first used, after the application loads environment settings.
 
-## MVP design decisions
+## Limitations
 
-- **Orchestration:** deterministic sequential Python pipeline.
-- **Research:** Responses API web-search tool; source references must be preserved in the research output and verified by the author.
-- **State:** files on local disk, so the first version does not require a database.
-- **Diagrams:** Mermaid source files (`.mmd`). To render them as PNG/SVG, install Mermaid CLI separately; see below.
-- **Manuscript:** python-docx compiles chapter text and figure references into a DOCX.
-- **Review:** separate prompts for factual support/citation risk, originality/attribution risk, readability, relevance, and consistency.
-- **Human gate:** outline and manuscript review are author responsibilities in this MVP.
-
-## Optional: render Mermaid diagrams to SVG/PNG
-
-Install Node.js, then:
-```bash
-npm install -g @mermaid-js/mermaid-cli
-mmdc -i workspace/<project-slug>/diagrams/chapter-01.mmd -o workspace/<project-slug>/diagrams/chapter-01.svg
-```
-This MVP creates diagram source and includes a figure placeholder in the DOCX. The next iteration should render SVG/PNG and embed the images directly into the manuscript.
-
-## Important quality limitations
-
-- A model review is not a legal determination of plagiarism or originality.
-- A similarity detector should be added for publication workflows where required.
-- Research citations and claims need human verification; web-search results can be incomplete or stale.
+- Researcher and qualifier are prompted AI roles; qualification is not independent human fact-checking or proof that a source is authentic.
+- AI reviews cannot determine plagiarism or legal originality. Use a licensed similarity service when your publication process requires one.
+- Source discovery can be incomplete or stale. Verify citations and claims before publication.
+- The DOCX renderer supports basic Markdown headings, lists, bold text, and embedded PNG diagrams. Complex Markdown tables and rich formatting are not fully supported.
+- Project state is local JSON and files. This MVP is intended for one local author, not concurrent multi-user editing.
 - Do not submit confidential or unpublished material unless your data-handling requirements and API settings permit it.
-- Use version control and test prompts on a known evaluation set before using this for a full-length book.
-
-## Recommended next milestones
-
-1. Render Mermaid diagrams and embed them in DOCX.
-2. Add chapter-by-chapter author approval and resume-from-checkpoint.
-3. Store source/claim mappings in SQLite or PostgreSQL.
-4. Add an external similarity-check provider (licensed and authorized).
-5. Add regression evaluations for factuality, citation correctness, readability, and chapter consistency.
-6. Add a proper project dashboard, version history, and cost/token tracking.

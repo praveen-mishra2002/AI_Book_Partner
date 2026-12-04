@@ -63,12 +63,21 @@ def compile_docx(title: str, brief: str, chapters: list[dict], output_path: Path
         doc.add_page_break()
         doc.add_heading(f"Chapter {item['number']}: {item['title']}", level=1)
         add_markdownish_text(doc, item["draft"])
+        diagram_image = item.get("diagram_image")
+        if diagram_image and Path(diagram_image).is_file():
+            doc.add_heading("Chapter diagram", level=2)
+            doc.add_picture(str(diagram_image), width=Inches(6.2))
+            doc.add_paragraph(f"Figure: Chapter {item['number']} process or concept diagram.")
         doc.add_heading("Research dossier", level=2)
         add_markdownish_text(doc, item["research"])
+        if item.get("qualification"):
+            doc.add_heading("Research qualification report", level=2)
+            add_markdownish_text(doc, item["qualification_text"])
         doc.add_heading("Review report", level=2)
         add_markdownish_text(doc, item["review_text"])
-        doc.add_heading("Diagram source", level=2)
-        doc.add_paragraph(f"Mermaid source saved separately: diagrams/chapter-{item['number']:02d}.mmd")
+        if item.get("diagram"):
+            doc.add_heading("Diagram source", level=2)
+            add_markdownish_text(doc, f"```mermaid\n{item['diagram']}\n```")
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     doc.save(output_path)

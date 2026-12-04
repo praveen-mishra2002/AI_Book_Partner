@@ -270,7 +270,7 @@ with st.sidebar:
         tone = st.selectbox(
             "Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
         )
-        chapter_count = st.slider("Number of chapters", 1, 8, 2)
+        chapter_count = st.slider("Number of chapters", 1, 50, 2)
         start_button = st.form_submit_button("Create book project", type="primary", use_container_width=True)
 
     st.caption(f"Model configured: `{MODEL}`")

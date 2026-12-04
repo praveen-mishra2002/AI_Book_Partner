@@ -37,6 +37,12 @@ from book_agents import (  # noqa: E402
 )
 from diagram_renderer import ensure_mermaid_cli, render_mermaid  # noqa: E402
 from manuscript import compile_docx  # noqa: E402
+from workflow_state import (  # noqa: E402
+    approve_chapter,
+    has_prepared_chapter,
+    qualification_needs_refinement,
+    validate_outline,
+)
 
 STATE_FILE = "project_state.json"
 
@@ -104,12 +110,7 @@ def _create_plan(project_dir: Path, state: dict) -> None:
     _save_state(project_dir, state)
 
     outline = create_outline(brief, state["chapter_count"])
-    chapters = outline.get("chapters", [])
-    if len(chapters) != state["chapter_count"]:
-        raise ValueError(
-            f"The architect returned {len(chapters)} chapters; "
-            f"the requested count was {state['chapter_count']}. Resume and retry planning."
-        )
+    validate_outline(outline, state["chapter_count"])
     state["outline"] = outline
     state["status"] = "ready"
     save_text(project_dir / "outline.json", json.dumps(outline, ensure_ascii=False, indent=2))
@@ -160,7 +161,7 @@ def _prepare_chapter(project_dir: Path, state: dict) -> None:
         qualification = qualify_research(state["brief"], chapter_plan, pending["research"])
         max_refinements = max(0, int(os.getenv("MAX_RESEARCH_REFINEMENTS", "1")))
         refinement = 0
-        while str(qualification.get("overall_status", "REVISE")).upper() != "PASS" and refinement < max_refinements:
+        while qualification_needs_refinement(qualification, refinement, max_refinements):
             pending["qualification"] = qualification
             pending["research"] = research_chapter(state["brief"], chapter_plan, qualification)
             save_text(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"])
@@ -372,10 +373,7 @@ if active_project_dir:
             )
 
     current_index = int(state.get("next_chapter_index", 0))
-    current_is_prepared = (
-        current_index < len(state.get("chapters", []))
-        and state["chapters"][current_index].get("status") == "awaiting_author"
-    )
+    current_is_prepared = has_prepared_chapter(state)
     if current_index < len(state["outline"].get("chapters", [])) and not current_is_prepared:
         number = current_index + 1
         st.warning(f"Chapter {number} is ready to prepare, or can be retried from its saved checkpoint.")
@@ -445,14 +443,12 @@ if active_project_dir:
             elif edited_draft != chapter["draft"]:
                 st.warning("Your editor contains unsaved changes. Save and re-review them before approving.")
             else:
-                chapter["status"] = "approved"
-                state["next_chapter_index"] = current_index + 1
-                state["status"] = "chapter_approved"
+                book_complete = approve_chapter(state, current_index)
                 _record(state, "author_approved_chapter", f"chapter {chapter['number']}")
                 _save_state(project_dir, state)
                 _compile_approved(project_dir, state)
                 _write_archive(project_dir)
-                if state["next_chapter_index"] < len(state["outline"]["chapters"]):
+                if not book_complete:
                     next_number = state["next_chapter_index"] + 1
                     try:
                         with st.spinner(f"Chapter {chapter['number']} approved. Preparing chapter {next_number}…"):
@@ -463,8 +459,6 @@ if active_project_dir:
                         _save_state(project_dir, state)
                         st.error(f"Chapter {chapter['number']} is approved. Chapter {next_number} can be retried: {exc}")
                 else:
-                    state["status"] = "completed"
-                    state["finished_at"] = datetime.now(timezone.utc).isoformat()
                     _record(state, "book_completed", "all chapters approved")
                     _save_state(project_dir, state)
                     _compile_approved(project_dir, state)

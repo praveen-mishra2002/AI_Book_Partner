@@ -57,25 +57,23 @@ The application stores a `project_state.json` checkpoint and individual artifact
 ### Windows PowerShell
 
 ```powershell
-py -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+if (-not (Test-Path .venv\Scripts\python.exe)) { py -m venv .venv }
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 npm install -g @mermaid-js/mermaid-cli
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Add OPENAI_API_KEY to .env
-streamlit run app.py
+.venv\Scripts\python.exe -m streamlit run app.py
 ```
 
 ### macOS / Linux
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+test -x .venv/bin/python || python -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 npm install -g @mermaid-js/mermaid-cli
 [ -f .env ] || cp .env.example .env
 # Add OPENAI_API_KEY to .env
-streamlit run app.py
+.venv/bin/python -m streamlit run app.py
 ```
 
 Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before starting a book so it does not spend API calls on a workflow that cannot render figures.

@@ -12,7 +12,43 @@ load_dotenv()
 
 client: OpenAI | None = None
 
-MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+MODEL_CONFIG_PATH = Path(__file__).with_name("agent_models.json")
+
+
+def load_model_config() -> dict[str, Any]:
+    """Load the central agent-to-model mapping."""
+    try:
+        config = json.loads(MODEL_CONFIG_PATH.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"Could not load agent model configuration at {MODEL_CONFIG_PATH}: {exc}") from exc
+    if not isinstance(config, dict) or not isinstance(config.get("models"), dict):
+        raise RuntimeError("agent_models.json must contain a 'models' object.")
+    if "default" not in config["models"]:
+        raise RuntimeError("agent_models.json must define models.default.")
+    if not isinstance(config.get("agent_roles", {}), dict):
+        raise RuntimeError("agent_models.json 'agent_roles' must be an object.")
+    return config
+
+
+def model_for_agent(role: str) -> str:
+    """Resolve a specialist role to its configured model, defaulting to the shared model."""
+    config = load_model_config()
+    model_group = config.get("agent_roles", {}).get(role, "default")
+    model = config["models"].get(model_group)
+    if not isinstance(model, str) or not model.strip():
+        raise RuntimeError(
+            f"Agent role '{role}' refers to missing or invalid model group '{model_group}'. "
+            "Check agent_models.json."
+        )
+    return model
+
+
+def configured_models() -> dict[str, str]:
+    """Return the central model groups for display and run metadata."""
+    return dict(load_model_config()["models"])
+
+
+MODEL = configured_models()["default"]
 
 
 def _response_text(response: Any) -> str:
@@ -42,7 +78,7 @@ def _get_client() -> OpenAI:
 def ask_agent(role: str, instructions: str, payload: str, web_search: bool = False) -> str:
     """Run one specialist role with a clear contract."""
     kwargs: dict[str, Any] = {
-        "model": MODEL,
+        "model": model_for_agent(role),
         "instructions": f"You are the {role} in a book-authoring system. {instructions}",
         "input": payload,
     }

@@ -1,0 +1,23 @@
+{
+  "models": {
+    "default": "gpt-6.2-sol",
+    "technical_review": "gpt-6.2-astra",
+    "novelty_review": "gpt-6.2-astra",
+    "citation_validation": "gpt-6-luna",
+    "final_editor": "gpt-6.2-astra"
+  },
+  "agent_roles": {
+    "Book Director Agent": "default",
+    "Book Architect Agent": "default",
+    "Research Agent": "default",
+    "Research Qualification Agent": "citation_validation",
+    "Chapter Writer Agent": "default",
+    "Diagram Agent": "default",
+    "Independent Quality Review Panel": "technical_review",
+    "Chapter Revision Agent": "default",
+    "Technical Review Agent": "technical_review",
+    "Novelty Review Agent": "novelty_review",
+    "Citation Validation Agent": "citation_validation",
+    "Final Editor Agent": "final_editor"
+  }
+}

@@ -26,6 +26,7 @@ if not os.getenv("OPENAI_API_KEY"):
 
 from book_agents import (  # noqa: E402
     MODEL,
+    configured_models,
     create_book_brief,
     create_diagram,
     create_outline,
@@ -62,7 +63,8 @@ def _save_state(project_dir: Path, state: dict) -> None:
     events_path = project_dir / "run_log.json"
     events_path.write_text(
         json.dumps({"started_at": state["started_at"], "updated_at": datetime.now(timezone.utc).isoformat(),
-                    "model": MODEL, "status": state["status"], "events": state.get("events", [])},
+                    "model": MODEL, "models": configured_models(), "status": state["status"],
+                    "events": state.get("events", [])},
                    ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
@@ -330,7 +332,14 @@ with st.sidebar:
         )
         start_button = st.form_submit_button("Create book project", type="primary", use_container_width=True)
 
-    st.caption(f"Model configured: `{MODEL}`")
+    model_groups = configured_models()
+    st.caption(
+        "Agent models from `agent_models.json`: "
+        f"default `{model_groups['default']}` · technical review `{model_groups['technical_review']}` · "
+        f"novelty review `{model_groups['novelty_review']}` · "
+        f"citation validation `{model_groups['citation_validation']}` · "
+        f"final editor `{model_groups['final_editor']}`"
+    )
     st.caption("API usage may incur charges.")
     saved_projects = _discover_projects()
     if saved_projects:

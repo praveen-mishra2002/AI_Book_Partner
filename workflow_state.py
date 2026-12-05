@@ -23,26 +23,33 @@ def qualification_needs_refinement(
 
 
 def has_prepared_chapter(state: dict[str, Any]) -> bool:
-    index = int(state.get("next_chapter_index", 0))
     chapters = state.get("chapters", [])
-    return (
-        isinstance(chapters, list)
-        and 0 <= index < len(chapters)
-        and chapters[index].get("status") == "awaiting_author"
+    return isinstance(chapters, list) and any(
+        isinstance(chapter, dict) and chapter.get("status") == "awaiting_author"
+        for chapter in chapters
     )
 
 
 def approve_chapter(state: dict[str, Any], chapter_index: int, finished_at: str | None = None) -> bool:
-    """Approve only the current awaiting chapter; return whether the book is complete."""
-    expected_index = int(state.get("next_chapter_index", 0))
+    """Approve an awaiting chapter; return whether every planned chapter is approved."""
     chapters = state.get("chapters", [])
     outline_chapters = state.get("outline", {}).get("chapters", [])
-    if chapter_index != expected_index or not has_prepared_chapter(state):
+    chapter = next(
+        (item for position, item in enumerate(chapters)
+         if isinstance(item, dict) and item.get("chapter_index", position) == chapter_index),
+        None,
+    )
+    if chapter is None or chapter.get("status") != "awaiting_author":
         raise ValueError("Only the current chapter awaiting author review can be approved.")
 
-    chapters[chapter_index]["status"] = "approved"
-    state["next_chapter_index"] = chapter_index + 1
-    book_complete = state["next_chapter_index"] >= len(outline_chapters)
+    chapter["status"] = "approved"
+    approved_indices = {
+        int(item.get("chapter_index", position)) for position, item in enumerate(chapters)
+        if isinstance(item, dict) and item.get("status") == "approved"
+    }
+    next_index = next((i for i in range(len(outline_chapters)) if i not in approved_indices), len(outline_chapters))
+    state["next_chapter_index"] = next_index
+    book_complete = next_index >= len(outline_chapters)
     if book_complete:
         state["status"] = "completed"
         state["finished_at"] = finished_at or datetime.now(timezone.utc).isoformat()

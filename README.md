@@ -42,7 +42,7 @@ Book Director -> Book Architect
 
 Each specialist is a separately prompted function coordinated by a deterministic Python workflow. Research qualification independently checks source identity and claim support with web search, then returns findings to the researcher for a bounded refinement attempt. A non-passing qualification is shown to the author and remains a visible publication risk.
 
-The application stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. Each chapter is presented to the author before the next chapter is prepared. The author can edit the draft directly, request an agent revision, or approve it. Approval advances the checkpoint. Saved projects can be resumed from the sidebar after restarting Streamlit.
+The application stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. After the outline is ready, the author chooses any unapproved chapter to prepare. Optional intent and concept source chapters can be uploaded as TXT, Markdown, or DOCX and are saved with the project. The agents use them as author context while keeping the existing research qualification, review, and author approval checkpoints. Each generated chapter is presented to the author for verification; the author can edit it, request a revision, or approve it. The manuscript is assembled in outline order. Saved projects can be resumed from the sidebar after restarting Streamlit.
 
 ## Requirements
 
@@ -76,21 +76,22 @@ npm install -g @mermaid-js/mermaid-cli
 .venv/bin/python -m streamlit run app.py
 ```
 
-Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before starting a book so it does not spend API calls on a workflow that cannot render figures.
+Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before preparing a chapter so it does not spend API calls on a workflow that cannot render figures.
 
 ## Use
 
-1. Enter the working title, book purpose/concept, research domain and subject, audience, tone, and chapter count.
-2. Click **Create book project**. The app generates the brief and outline, then prepares the first chapter.
-3. Review the chapter draft, research dossier, qualification report, rendered diagram, and AI review.
-4. Edit the text and choose **Save edits and re-review**, request changes with **Apply feedback and re-review**, or **Approve chapter and continue**.
-5. Repeat until all chapters are approved. Download the approved manuscript DOCX and project checkpoint ZIP.
+1. Enter the working title, book purpose/concept, research domain and subject, audience, tone, and chapter count. Optionally upload intent and concept source chapters or notes (TXT, Markdown, or DOCX; up to 1 MB each).
+2. Click **Create book project**. The app generates the brief and outline.
+3. Choose any unapproved chapter and click **Prepare chapter for review**. The agents research, qualify, draft, review, and diagram that chapter using the existing workflow safeguards.
+4. Verify the chapter draft, research dossier, qualification report, rendered diagram, and AI review. Edit the text and choose **Save edits and re-review**, request changes with **Apply feedback and re-review**, or approve the chapter.
+5. Repeat for the remaining chapters. Download the approved manuscript DOCX and project checkpoint ZIP.
 6. To continue later, choose the saved project in the sidebar and click **Resume selected project**.
 
 Generated artifacts are stored under `workspace/<project-slug>/`:
 
 - `project_state.json` and `run_log.json`
 - `book_brief.md` and `outline.json`
+- `references/` — uploaded intent and concept source material
 - `research/` — research dossiers and qualification reports
 - `chapters/` — chapter drafts
 - `diagrams/` — Mermaid source and rendered PNGs

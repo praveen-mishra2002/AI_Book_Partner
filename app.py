@@ -308,18 +308,18 @@ def _discover_projects() -> list[Path]:
 with st.sidebar:
     st.header("Start a book")
     with st.form("new_book_form"):
-        title = st.text_input("Working title", "Practical Guide to Agentic AI")
+        title = st.text_input("Working title", "Synchronized Supply Chain AI, Resilience, Visibility and Future of Automotive Operations")
         concept = st.text_area(
             "Book purpose and concept",
-            "Explain agentic AI, its architecture, practical use cases, implementation patterns, governance, and examples.",
+            "The book is written to identify the operational inefficiencies in Automotive supply chain and how AI can be used to control these inefficiencies. The book is meant to be a technical blueprint of how to use Agentic AI to help supply chain leaders take decisions.",
             height=120,
         )
-        research_domain = st.text_input("Research domain and subject", "Artificial intelligence: agentic AI systems")
-        audience = st.text_input("Target audience", "Professionals and technical managers")
+        research_domain = st.text_input("Research domain and subject", "Automotive Supply Chain operational inefficiency and AI")
+        audience = st.text_input("Target audience", "Academia, Business Leaders, Supply chain leader, AI technology leaders")
         tone = st.selectbox(
             "Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
         )
-        chapter_count = st.slider("Number of chapters", 1, 50, 2)
+        chapter_count = st.slider("Number of chapters", 1, 50, 32)
         intent_upload = st.file_uploader(
             "Intent chapter source (optional)", type=["txt", "md", "docx"],
             help="Upload the chapter or notes that explain the book's intent.",

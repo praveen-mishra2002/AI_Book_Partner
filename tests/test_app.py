@@ -15,6 +15,14 @@ class ChapterCountSliderTests(unittest.TestCase):
         self.assertEqual(slider.min, 1)
         self.assertEqual(slider.max, 50)
         self.assertEqual(slider.value, 32)
+        self.assertTrue(any(
+            element.label == "Existing manuscript (optional)"
+            for element in app.sidebar.file_uploader
+        ))
+        self.assertTrue(any(
+            element.label == "First chapter for AI work"
+            for element in app.sidebar.selectbox
+        ))
 
 
 if __name__ == "__main__":

@@ -42,7 +42,7 @@ Book Director -> Book Architect
 
 Each specialist is a separately prompted function coordinated by a deterministic Python workflow. Research qualification independently checks source identity and claim support with web search, then returns findings to the researcher for a bounded refinement attempt. A non-passing qualification is shown to the author and remains a visible publication risk.
 
-The application stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. After the outline is ready, the author chooses any unapproved chapter to prepare. Optional intent and concept source chapters can be uploaded as TXT, Markdown, or DOCX and are saved with the project. The agents use them as author context while keeping the existing research qualification, review, and author approval checkpoints. Each generated chapter is presented to the author for verification; the author can edit it, request a revision, or approve it. The manuscript is assembled in outline order. Saved projects can be resumed from the sidebar after restarting Streamlit.
+The application stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. After the outline is ready, the author chooses any unapproved chapter to prepare. Optional intent and concept source chapters can be uploaded as TXT, Markdown, or DOCX and are saved with the project. An existing manuscript can also be uploaded in those formats. Use numbered headings such as `Chapter 1: Introduction`, then choose the first chapter for AI work. Earlier chapters are retained as approved; chapter text at and after the selected chapter is kept as a starting draft and goes through the normal research, qualification, review, and author approval checkpoints. Missing later chapters are drafted by the writer agent. The outline preserves imported chapter numbers and titles. Saved projects can be resumed from the sidebar after restarting Streamlit.
 
 ## Requirements
 
@@ -80,9 +80,9 @@ Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before 
 
 ## Use
 
-1. Enter the working title, book purpose/concept, research domain and subject, audience, tone, and chapter count. Optionally upload intent and concept source chapters or notes (TXT, Markdown, or DOCX; up to 1 MB each).
+1. Enter the working title, book purpose/concept, research domain and subject, audience, tone, and chapter count. Optionally upload intent and concept source chapters or notes (TXT, Markdown, or DOCX; up to 1 MB each). To continue an existing book, upload its manuscript (TXT, Markdown, or DOCX; up to 10 MB) with numbered `Chapter N: Title` headings and choose the first chapter for AI work. The app checks that all earlier chapters are present.
 2. Click **Create book project**. The app generates the brief and outline.
-3. Choose any unapproved chapter and click **Prepare chapter for review**. The agents research, qualify, draft, review, and diagram that chapter using the existing workflow safeguards.
+3. Choose any unapproved chapter and click **Prepare chapter for review**. Imported text is used as the chapter's initial draft; chapters without imported text are drafted by the writer agent. The agents research, qualify, review, and diagram each chapter using the existing workflow safeguards.
 4. Verify the chapter draft, research dossier, qualification report, rendered diagram, and AI review. Edit the text and choose **Save edits and re-review**, request changes with **Apply feedback and re-review**, or approve the chapter.
 5. Repeat for the remaining chapters. Download the approved manuscript DOCX and project checkpoint ZIP.
 6. To continue later, choose the saved project in the sidebar and click **Resume selected project**.
@@ -91,7 +91,7 @@ Generated artifacts are stored under `workspace/<project-slug>/`:
 
 - `project_state.json` and `run_log.json`
 - `book_brief.md` and `outline.json`
-- `references/` — uploaded intent and concept source material
+- `references/` — uploaded intent, concept, and original manuscript source files
 - `research/` — research dossiers and qualification reports
 - `chapters/` — chapter drafts
 - `diagrams/` — Mermaid source and rendered PNGs
@@ -117,5 +117,6 @@ Restart Streamlit after changing `.env`. The API client is initialized when firs
 - AI reviews cannot determine plagiarism or legal originality. Use a licensed similarity service when your publication process requires one.
 - Source discovery can be incomplete or stale. Verify citations and claims before publication.
 - The DOCX renderer supports basic Markdown headings, lists, bold text, and embedded PNG diagrams. Complex Markdown tables and rich formatting are not fully supported.
+- Manuscript import recognizes numbered chapter headings in paragraphs. DOCX tables, images, and complex layout are not imported into chapter text; the original upload is preserved in the project ZIP.
 - Project state is local JSON and files. This MVP is intended for one local author, not concurrent multi-user editing.
 - Do not submit confidential or unpublished material unless your data-handling requirements and API settings permit it.

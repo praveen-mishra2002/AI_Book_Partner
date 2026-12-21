@@ -4,7 +4,11 @@ from datetime import datetime, timezone
 from typing import Any
 
 
-def validate_outline(outline: dict[str, Any], expected_chapter_count: int) -> list[dict[str, Any]]:
+def validate_outline(
+    outline: dict[str, Any],
+    expected_chapter_count: int,
+    existing_chapters: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
     chapters = outline.get("chapters") if isinstance(outline, dict) else None
     if not isinstance(chapters, list) or len(chapters) != expected_chapter_count:
         actual_count = len(chapters) if isinstance(chapters, list) else 0
@@ -12,7 +16,55 @@ def validate_outline(outline: dict[str, Any], expected_chapter_count: int) -> li
             f"The architect returned {actual_count} chapters; "
             f"the requested count was {expected_chapter_count}."
         )
+    if existing_chapters:
+        numbers = [
+            int(chapter.get("number", index + 1)) if isinstance(chapter, dict) else None
+            for index, chapter in enumerate(chapters)
+        ]
+        if numbers != list(range(1, expected_chapter_count + 1)):
+            raise ValueError("Imported manuscripts require sequential outline numbers starting at 1.")
+        by_number = {
+            int(chapter.get("number", index + 1)): chapter
+            for index, chapter in enumerate(chapters)
+            if isinstance(chapter, dict)
+        }
+        for imported in existing_chapters:
+            number = int(imported["number"])
+            planned = by_number.get(number)
+            if planned is None:
+                raise ValueError(f"The outline does not contain imported chapter {number}.")
+            if str(planned.get("title", "")).strip() != str(imported["title"]).strip():
+                raise ValueError(
+                    f"The outline changed the title of imported chapter {number}. "
+                    "Retry planning or update the manuscript heading."
+                )
     return chapters
+
+
+def seed_imported_chapters(
+    outline: dict[str, Any], manuscript: dict[str, Any], start_chapter: int,
+) -> list[dict[str, Any]]:
+    """Map uploaded text to the generated outline and mark earlier chapters approved."""
+    plan_by_number = {
+        int(chapter.get("number", index + 1)): chapter
+        for index, chapter in enumerate(outline.get("chapters", []))
+    }
+    imported = []
+    for chapter in manuscript.get("chapters", []):
+        number = int(chapter["number"])
+        plan = plan_by_number.get(number)
+        if plan is None:
+            raise ValueError(f"The outline does not contain uploaded chapter {number}.")
+        imported.append({
+            "chapter_index": number - 1,
+            "number": number,
+            "title": str(plan.get("title", chapter["title"])),
+            "draft": chapter["text"],
+            "chapter_plan": plan,
+            "source": "imported",
+            "status": "approved" if number < start_chapter else "imported",
+        })
+    return imported
 
 
 def qualification_needs_refinement(

@@ -492,7 +492,7 @@ if active_project_dir:
             action_columns = st.columns(3)
             save_edits = action_columns[0].form_submit_button("Save edits and re-review")
             request_revision = action_columns[1].form_submit_button("Apply feedback and re-review")
-            approve_chapter = action_columns[2].form_submit_button("Approve chapter and continue", type="primary")
+            approve_clicked = action_columns[2].form_submit_button("Approve chapter and continue", type="primary")
 
         if save_edits:
             if not edited_draft.strip():
@@ -524,7 +524,7 @@ if active_project_dir:
                     st.rerun()
                 except Exception as exc:
                     st.error(f"Could not revise the chapter: {exc}")
-        elif approve_chapter:
+        elif approve_clicked:
             if not edited_draft.strip():
                 st.error("The chapter draft cannot be empty.")
             elif edited_draft != chapter["draft"]:

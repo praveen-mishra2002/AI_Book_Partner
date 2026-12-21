@@ -124,7 +124,18 @@ def create_book_brief(
     )
 
 
-def create_outline(brief: str, chapters: int) -> dict:
+def create_outline(brief: str, chapters: int, existing_chapters: list[dict] | None = None) -> dict:
+    existing_context = ""
+    if existing_chapters:
+        existing_context = (
+            "\nExisting manuscript chapters that must keep their chapter numbers and titles:\n"
+            + json.dumps(
+                [{"number": item["number"], "title": item["title"]} for item in existing_chapters],
+                ensure_ascii=False,
+                indent=2,
+            )
+            + "\nPreserve these chapter titles and numbers, then create a coherent continuation for any remaining chapters."
+        )
     return ask_json_agent(
         "Book Architect Agent",
         "Create a useful, logically progressive book outline. Return JSON with keys: "
@@ -132,7 +143,7 @@ def create_outline(brief: str, chapters: int) -> dict:
         "Each chapter object must contain 'number' (integer), 'title' (string), 'purpose' (string), "
         "'context' (string), 'learning_objectives' (array of strings), 'sections' (array of strings), "
         "'visual_ideas' (array of strings), and 'research_questions' (array of strings).",
-        f"Approved book brief:\n{brief}\nCreate exactly {chapters} chapters.",
+        f"Approved book brief:\n{brief}\nCreate exactly {chapters} chapters.{existing_context}",
     )
 
 

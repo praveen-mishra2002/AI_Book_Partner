@@ -41,7 +41,13 @@ def add_markdownish_text(doc: Document, text: str) -> None:
                     p.add_run(part)
 
 
-def compile_docx(title: str, brief: str, chapters: list[dict], output_path: Path) -> None:
+def compile_docx(
+    title: str,
+    brief: str,
+    chapters: list[dict],
+    output_path: Path,
+    front_matter: str = "",
+) -> None:
     doc = Document()
     section = doc.sections[0]
     section.top_margin = Inches(0.75)
@@ -53,6 +59,10 @@ def compile_docx(title: str, brief: str, chapters: list[dict], output_path: Path
     doc.add_paragraph("Draft manuscript — requires author review")
     doc.add_heading("Book Brief", level=1)
     add_markdownish_text(doc, brief)
+
+    if front_matter.strip():
+        doc.add_page_break()
+        add_markdownish_text(doc, front_matter)
 
     doc.add_page_break()
     doc.add_heading("Contents", level=1)
@@ -68,13 +78,15 @@ def compile_docx(title: str, brief: str, chapters: list[dict], output_path: Path
             doc.add_heading("Chapter diagram", level=2)
             doc.add_picture(str(diagram_image), width=Inches(6.2))
             doc.add_paragraph(f"Figure: Chapter {item['number']} process or concept diagram.")
-        doc.add_heading("Research dossier", level=2)
-        add_markdownish_text(doc, item["research"])
-        if item.get("qualification"):
+        if item.get("research"):
+            doc.add_heading("Research dossier", level=2)
+            add_markdownish_text(doc, item["research"])
+        if item.get("qualification") and item.get("qualification_text"):
             doc.add_heading("Research qualification report", level=2)
             add_markdownish_text(doc, item["qualification_text"])
-        doc.add_heading("Review report", level=2)
-        add_markdownish_text(doc, item["review_text"])
+        if item.get("review_text"):
+            doc.add_heading("Review report", level=2)
+            add_markdownish_text(doc, item["review_text"])
         if item.get("diagram"):
             doc.add_heading("Diagram source", level=2)
             add_markdownish_text(doc, f"```mermaid\n{item['diagram']}\n```")

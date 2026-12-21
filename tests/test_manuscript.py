@@ -46,6 +46,31 @@ class ManuscriptTests(unittest.TestCase):
         self.assertIn("Research qualification report", paragraph_text)
         self.assertIn("Diagram source", paragraph_text)
 
+    def test_compiler_assembles_imported_chapter_without_ai_reports(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "manuscript.docx"
+            imported = {
+                "number": 1,
+                "title": "Existing chapter",
+                "draft": "# Author heading\nExisting manuscript text.",
+                "source": "imported",
+            }
+            generated = {
+                "number": 2,
+                "title": "New chapter",
+                "draft": "Generated manuscript text.",
+                "research": "Research notes.",
+                "review_text": "Review notes.",
+            }
+
+            compile_docx("Test book", "A test brief.", [imported, generated], output_path)
+            document = Document(output_path)
+
+        paragraph_text = "\n".join(paragraph.text for paragraph in document.paragraphs)
+        self.assertIn("Existing manuscript text.", paragraph_text)
+        self.assertIn("Generated manuscript text.", paragraph_text)
+        self.assertEqual(paragraph_text.count("Research dossier"), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

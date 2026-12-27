@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import traceback
 import zipfile
 from io import BytesIO
 from datetime import datetime, timezone
@@ -48,8 +49,10 @@ from workflow_state import (  # noqa: E402
     seed_imported_chapters,
     validate_outline,
 )
+from trace_log import log_trace, set_trace_context  # noqa: E402
 
 STATE_FILE = "project_state.json"
+set_trace_context(WORKSPACE / "_application", project_id="application")
 
 
 def _state_path(project_dir: Path) -> Path:
@@ -70,6 +73,13 @@ def _save_state(project_dir: Path, state: dict) -> None:
                    ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
+    log_trace(
+        "checkpoint.saved",
+        status=state.get("status"),
+        state_file=str(state_path),
+        run_log_file=str(events_path),
+        event_count=len(state.get("events", [])),
+    )
 
 
 def _load_state(project_dir: Path) -> dict:
@@ -77,9 +87,36 @@ def _load_state(project_dir: Path) -> dict:
 
 
 def _record(state: dict, stage: str, detail: str = "") -> None:
-    state.setdefault("events", []).append({
-        "at": datetime.now(timezone.utc).isoformat(), "stage": stage, "detail": detail,
-    })
+    event = {"at": datetime.now(timezone.utc).isoformat(), "stage": stage, "detail": detail}
+    state.setdefault("events", []).append(event)
+    log_trace("workflow.event", **event)
+
+
+def _log_exception(project_dir: Path | None, state: dict | None, operation: str, exc: Exception) -> None:
+    log_trace(
+        "operation.error",
+        operation=operation,
+        project_dir=project_dir,
+        exception_type=type(exc).__name__,
+        error=str(exc),
+        traceback=traceback.format_exc(),
+    )
+    if state is not None and project_dir is not None:
+        state["status"] = "error"
+        state["last_error"] = str(exc)
+        _record(state, "operation_error", f"{operation}: {type(exc).__name__}: {exc}")
+        _save_state(project_dir, state)
+
+
+def _save_text_artifact(path: Path, content: str, artifact_type: str) -> None:
+    save_text(path, content)
+    log_trace(
+        "artifact.saved",
+        artifact_type=artifact_type,
+        path=path,
+        bytes=path.stat().st_size,
+        characters=len(content),
+    )
 
 
 def _create_project_dir(title: str) -> Path:
@@ -96,10 +133,12 @@ def _create_project_dir(title: str) -> Path:
 
 def _write_archive(project_dir: Path) -> Path:
     archive_path = project_dir.with_suffix(".zip")
+    log_trace("archive.write.started", archive_path=archive_path)
     with zipfile.ZipFile(archive_path, "w", zipfile.ZIP_DEFLATED) as archive:
         for file_path in project_dir.rglob("*"):
             if file_path.is_file():
                 archive.write(file_path, file_path.relative_to(project_dir.parent))
+    log_trace("archive.write.completed", archive_path=archive_path, bytes=archive_path.stat().st_size)
     return archive_path
 
 
@@ -161,6 +200,7 @@ def _chapter_brief(state: dict, chapter_index: int | None = None) -> str:
 
 
 def _create_plan(project_dir: Path, state: dict) -> None:
+    log_trace("planning.started", chapter_count=state.get("chapter_count"), title=state.get("title"))
     state["status"] = "planning"
     _save_state(project_dir, state)
     brief = create_book_brief(
@@ -168,7 +208,7 @@ def _create_plan(project_dir: Path, state: dict) -> None:
         state["chapter_count"], state["research_domain"],
     )
     state["brief"] = brief
-    save_text(project_dir / "book_brief.md", brief)
+    _save_text_artifact(project_dir / "book_brief.md", brief, "book_brief")
     _record(state, "book_brief", "complete")
     _save_state(project_dir, state)
 
@@ -182,24 +222,35 @@ def _create_plan(project_dir: Path, state: dict) -> None:
             outline, manuscript, int(state.get("start_chapter", 1)),
         )
     state["status"] = "ready"
-    save_text(project_dir / "outline.json", json.dumps(outline, ensure_ascii=False, indent=2))
+    _save_text_artifact(project_dir / "outline.json", json.dumps(outline, ensure_ascii=False, indent=2), "outline")
     _record(state, "outline", "complete")
     _save_state(project_dir, state)
+    log_trace("planning.completed", outline=outline, imported_chapter_count=len(state.get("chapters", [])))
 
 
 def _refresh_diagram(project_dir: Path, chapter: dict, draft: str, research: str) -> None:
     chapter_plan = chapter.get("chapter_plan", chapter)
     number = int(chapter.get("number", chapter_plan.get("number", chapter.get("chapter_index", 0) + 1)))
+    log_trace("diagram.render.started", chapter_number=number, draft_characters=len(draft), research_characters=len(research))
     diagram = create_diagram(chapter_plan, draft, research)
     diagram = re.sub(r"^\s*```(?:mermaid)?\s*|\s*```\s*$", "", diagram, flags=re.I).strip()
     if not diagram:
         raise ValueError(f"The diagram agent returned no Mermaid source for chapter {number}.")
     source_path = project_dir / "diagrams" / f"chapter-{number:02d}.mmd"
     image_path = project_dir / "diagrams" / f"chapter-{number:02d}.png"
-    save_text(source_path, diagram)
+    _save_text_artifact(source_path, diagram, "diagram_source")
     render_mermaid(source_path, image_path)
     chapter["diagram"] = diagram
     chapter["diagram_image"] = str(image_path)
+    log_trace(
+        "diagram.render.completed",
+        chapter_number=number,
+        source_path=source_path,
+        image_path=image_path,
+        mermaid_source=diagram,
+        image_bytes=image_path.stat().st_size,
+    )
+    log_trace("artifact.saved", artifact_type="diagram_png", path=image_path, bytes=image_path.stat().st_size)
 
 
 def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None = None) -> None:
@@ -216,6 +267,7 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
 
     chapter_plan = state["outline"]["chapters"][index]
     number = int(chapter_plan.get("number", index + 1))
+    log_trace("chapter.preparation.started", chapter_index=index, chapter_number=number, chapter_plan=chapter_plan)
     pending = state.get("in_progress")
     if not pending or pending.get("chapter_index") != index:
         pending = {"chapter_index": index, "chapter_plan": chapter_plan}
@@ -230,7 +282,7 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
 
     if "research" not in pending:
         pending["research"] = research_chapter(_chapter_brief(state, index), chapter_plan)
-        save_text(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"])
+        _save_text_artifact(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"], "research_dossier")
         _record(state, "research", f"chapter {number}")
         _save_state(project_dir, state)
 
@@ -241,14 +293,15 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
         while qualification_needs_refinement(qualification, refinement, max_refinements):
             pending["qualification"] = qualification
             pending["research"] = research_chapter(_chapter_brief(state, index), chapter_plan, qualification)
-            save_text(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"])
+            _save_text_artifact(project_dir / "research" / f"chapter-{number:02d}-research.md", pending["research"], "research_dossier")
             _save_state(project_dir, state)
             qualification = qualify_research(_chapter_brief(state, index), chapter_plan, pending["research"])
             refinement += 1
         pending["qualification"] = qualification
-        save_text(
+        _save_text_artifact(
             project_dir / "research" / f"chapter-{number:02d}-qualification.json",
             json.dumps(qualification, ensure_ascii=False, indent=2),
+            "research_qualification",
         )
         _record(state, "research_qualification", f"chapter {number}: {qualification.get('overall_status', 'REVIEW')}")
         _save_state(project_dir, state)
@@ -257,7 +310,7 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
         pending["draft"] = write_chapter(
             _chapter_brief(state, index), chapter_plan, pending["research"], pending["qualification"],
         )
-        save_text(project_dir / "chapters" / f"chapter-{number:02d}.md", pending["draft"])
+        _save_text_artifact(project_dir / "chapters" / f"chapter-{number:02d}.md", pending["draft"], "chapter_draft")
         _save_state(project_dir, state)
 
     if "review" not in pending:
@@ -270,13 +323,13 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
             pending["draft"] = revise_chapter(
                 _chapter_brief(state, index), chapter_plan, pending["research"], pending["draft"], pending["review"],
             )
-            save_text(project_dir / "chapters" / f"chapter-{number:02d}.md", pending["draft"])
+            _save_text_artifact(project_dir / "chapters" / f"chapter-{number:02d}.md", pending["draft"], "revised_chapter_draft")
             _save_state(project_dir, state)
             pending["review"] = review_chapter(
                 _chapter_brief(state, index), chapter_plan, pending["research"], pending["draft"], pending["qualification"],
             )
         pending["review_text"] = json.dumps(pending["review"], ensure_ascii=False, indent=2)
-        save_text(project_dir / "reviews" / f"chapter-{number:02d}-review.json", pending["review_text"])
+        _save_text_artifact(project_dir / "reviews" / f"chapter-{number:02d}-review.json", pending["review_text"], "chapter_review")
         _save_state(project_dir, state)
 
     if "diagram" not in pending:
@@ -297,12 +350,19 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
     _record(state, "chapter_ready_for_author", f"chapter {number}")
     _save_state(project_dir, state)
     _write_archive(project_dir)
+    log_trace("chapter.preparation.completed", chapter_number=number, status="awaiting_author")
 
 
 def _save_chapter_review(project_dir: Path, state: dict, chapter: dict, edited_draft: str) -> None:
+    log_trace(
+        "author.draft.submitted",
+        chapter_number=chapter.get("number"),
+        draft_revision=int(chapter.get("draft_revision", 0)) + 1,
+        draft=edited_draft,
+    )
     chapter["draft"] = edited_draft
     chapter["draft_revision"] = int(chapter.get("draft_revision", 0)) + 1
-    save_text(project_dir / "chapters" / f"chapter-{chapter['number']:02d}.md", edited_draft)
+    _save_text_artifact(project_dir / "chapters" / f"chapter-{chapter['number']:02d}.md", edited_draft, "author_edited_draft")
     _save_state(project_dir, state)
     chapter["review"] = review_chapter(
         _chapter_brief(state, int(chapter["chapter_index"])), chapter["chapter_plan"],
@@ -311,8 +371,8 @@ def _save_chapter_review(project_dir: Path, state: dict, chapter: dict, edited_d
     chapter["review_text"] = json.dumps(chapter["review"], ensure_ascii=False, indent=2)
     _save_state(project_dir, state)
     _refresh_diagram(project_dir, chapter, edited_draft, chapter["research"])
-    save_text(project_dir / "chapters" / f"chapter-{chapter['number']:02d}.md", edited_draft)
-    save_text(project_dir / "reviews" / f"chapter-{chapter['number']:02d}-review.json", chapter["review_text"])
+    _save_text_artifact(project_dir / "chapters" / f"chapter-{chapter['number']:02d}.md", edited_draft, "author_edited_draft")
+    _save_text_artifact(project_dir / "reviews" / f"chapter-{chapter['number']:02d}-review.json", chapter["review_text"], "chapter_review")
     _record(state, "author_draft_updated", f"chapter {chapter['number']} re-reviewed; diagram refreshed")
     _save_state(project_dir, state)
     _write_archive(project_dir)
@@ -324,12 +384,24 @@ def _compile_approved(project_dir: Path, state: dict) -> Path:
         key=lambda chapter: int(chapter.get("chapter_index", chapter.get("number", 0))),
     )
     docx_path = project_dir / "manuscript.docx"
+    log_trace(
+        "manuscript.compile.started",
+        approved_chapters=[{"number": chapter.get("number"), "title": chapter.get("title")} for chapter in approved],
+        output_path=docx_path,
+    )
     if approved:
         manuscript = state.get("existing_manuscript") or {}
         compile_docx(
             state["title"], state["brief"], approved, docx_path,
             front_matter=manuscript.get("front_matter", ""),
         )
+    log_trace(
+        "manuscript.compile.completed",
+        output_path=docx_path,
+        exists=docx_path.is_file(),
+        bytes=docx_path.stat().st_size if docx_path.is_file() else 0,
+        approved_chapter_count=len(approved),
+    )
     return docx_path
 
 
@@ -404,13 +476,29 @@ with st.sidebar:
             "Saved projects", list(project_labels), format_func=lambda key: project_labels[key],
         )
         if st.button("Resume selected project", use_container_width=True):
+            set_trace_context(Path(selected_project), project_id=Path(selected_project).name)
+            log_trace("project.resume.requested", project_dir=selected_project)
             st.session_state["active_project_dir"] = selected_project
             st.rerun()
 
 st.info("Choose any chapter from the outline to prepare. Each agent-prepared chapter is returned for your review and approval.")
 
 if start_button:
+    submitted_inputs = {
+        "title": title,
+        "concept": concept,
+        "research_domain": research_domain,
+        "audience": audience,
+        "tone": tone,
+        "chapter_count": chapter_count,
+        "start_chapter": start_chapter,
+        "intent_upload": {"name": intent_upload.name, "bytes": len(intent_upload.getvalue())} if intent_upload else None,
+        "concept_upload": {"name": concept_upload.name, "bytes": len(concept_upload.getvalue())} if concept_upload else None,
+        "manuscript_upload": {"name": manuscript_upload.name, "bytes": len(manuscript_upload.getvalue())} if manuscript_upload else None,
+    }
+    log_trace("project.create.submitted", inputs=submitted_inputs)
     if not title.strip() or not concept.strip() or not research_domain.strip():
+        log_trace("project.create.validation_error", error="Working title, book concept, and research domain are required.")
         st.error("Please provide a working title, book concept, and research domain/subject.")
         st.stop()
     try:
@@ -427,6 +515,7 @@ if start_button:
             existing_manuscript = parse_manuscript(manuscript_upload.name, manuscript_bytes)
             validate_manuscript_start(existing_manuscript, chapter_count, int(start_chapter))
     except (ValueError, UnicodeDecodeError) as exc:
+        _log_exception(None, None, "project input parsing", exc)
         st.error(f"Could not read uploaded book material: {exc}")
         st.stop()
     project_dir = _create_project_dir(title)
@@ -449,11 +538,28 @@ if start_button:
         "author_material": author_material,
         "events": [],
     }
+    set_trace_context(project_dir, project_id=project_dir.name)
+    log_trace(
+        "project.created",
+        inputs={
+            "title": state["title"],
+            "concept": state["concept"],
+            "research_domain": state["research_domain"],
+            "audience": state["audience"],
+            "tone": state["tone"],
+            "chapter_count": state["chapter_count"],
+            "start_chapter": state["start_chapter"],
+            "author_material": author_material,
+            "existing_manuscript": existing_manuscript,
+        },
+    )
     for label, material in author_material.items():
         save_text(project_dir / "references" / f"{label}-{Path(material['filename']).name}", material["text"])
+        log_trace("artifact.saved", artifact_type="author_reference", path=project_dir / "references" / f"{label}-{Path(material['filename']).name}", bytes=(project_dir / "references" / f"{label}-{Path(material['filename']).name}").stat().st_size)
     if existing_manuscript is not None:
         original_path = project_dir / "references" / f"existing-manuscript-{Path(existing_manuscript['filename']).name}"
         original_path.write_bytes(manuscript_upload.getvalue())
+        log_trace("artifact.saved", artifact_type="original_manuscript_upload", path=original_path, bytes=original_path.stat().st_size)
     st.session_state["active_project_dir"] = str(project_dir)
     _save_state(project_dir, state)
     try:
@@ -461,18 +567,18 @@ if start_button:
             _create_plan(project_dir, state)
         st.rerun()
     except Exception as exc:
-        state["status"] = "error"
-        state["last_error"] = str(exc)
-        _record(state, "generation_error", str(exc))
-        _save_state(project_dir, state)
+        _log_exception(project_dir, state, "create book plan", exc)
         st.error(f"Project checkpoint saved, but generation stopped: {exc}")
 
 active_project_dir = st.session_state.get("active_project_dir")
 if active_project_dir:
     project_dir = Path(active_project_dir)
+    set_trace_context(project_dir, project_id=project_dir.name)
+    log_trace("project.opened", project_dir=project_dir)
     try:
         state = _load_state(project_dir)
     except (OSError, ValueError) as exc:
+        _log_exception(project_dir, None, "load project checkpoint", exc)
         st.error(f"Could not read project checkpoint: {exc}")
         st.stop()
 
@@ -487,9 +593,7 @@ if active_project_dir:
                     _create_plan(project_dir, state)
                 st.rerun()
             except Exception as exc:
-                state["status"] = "error"
-                state["last_error"] = str(exc)
-                _save_state(project_dir, state)
+                _log_exception(project_dir, state, "retry book planning", exc)
                 st.error(f"Planning stopped: {exc}")
         st.stop()
 
@@ -528,9 +632,7 @@ if active_project_dir:
                         _prepare_chapter(project_dir, state, selected_index)
                     st.rerun()
                 except Exception as exc:
-                    state["status"] = "error"
-                    state["last_error"] = str(exc)
-                    _save_state(project_dir, state)
+                    _log_exception(project_dir, state, "prepare chapter", exc)
                     st.error(f"Chapter preparation stopped. The checkpoint is saved: {exc}")
         else:
             st.success("Every chapter has been prepared and approved.")
@@ -555,8 +657,10 @@ if active_project_dir:
 
         if save_edits:
             if not edited_draft.strip():
+                log_trace("author.action.validation_error", action="save edits", chapter_number=chapter["number"], error="The chapter draft cannot be empty.")
                 st.error("The chapter draft cannot be empty.")
             else:
+                log_trace("author.action.started", action="save edits and re-review", chapter_number=chapter["number"])
                 try:
                     ensure_mermaid_cli()
                     with st.spinner("Re-reviewing the edited chapter and refreshing its diagram…"):
@@ -564,11 +668,19 @@ if active_project_dir:
                     st.success("Edits saved, review refreshed, and diagram regenerated. Review the updated version before approval.")
                     st.rerun()
                 except Exception as exc:
+                    _log_exception(project_dir, state, "save and re-review author edits", exc)
                     st.error(f"Could not save and review the edits: {exc}")
         elif request_revision:
             if not author_feedback.strip():
+                log_trace("author.action.validation_error", action="request revision", chapter_number=chapter["number"], error="Revision instructions are required.")
                 st.error("Add revision instructions before requesting a rewrite.")
             else:
+                log_trace(
+                    "author.revision.requested",
+                    chapter_number=chapter["number"],
+                    feedback=author_feedback,
+                    current_draft=edited_draft,
+                )
                 try:
                     ensure_mermaid_cli()
                     with st.spinner("Revising the chapter, reviewing it, and refreshing its diagram…"):
@@ -583,27 +695,42 @@ if active_project_dir:
                         _save_chapter_review(project_dir, state, chapter, revised)
                     st.rerun()
                 except Exception as exc:
+                    _log_exception(project_dir, state, "apply author revision feedback", exc)
                     st.error(f"Could not revise the chapter: {exc}")
         elif approve_clicked:
             if not edited_draft.strip():
+                log_trace("author.action.validation_error", action="approve chapter", chapter_number=chapter["number"], error="The chapter draft cannot be empty.")
                 st.error("The chapter draft cannot be empty.")
             elif edited_draft != chapter["draft"]:
+                log_trace("author.action.validation_error", action="approve chapter", chapter_number=chapter["number"], error="Editor contains unsaved changes.", submitted_draft=edited_draft)
                 st.warning("Your editor contains unsaved changes. Save and re-review them before approving.")
             else:
-                book_complete = approve_chapter(state, int(chapter["chapter_index"]))
-                _record(state, "author_approved_chapter", f"chapter {chapter['number']}")
-                _save_state(project_dir, state)
-                _compile_approved(project_dir, state)
-                _write_archive(project_dir)
-                if book_complete:
-                    _record(state, "book_completed", "all chapters approved")
+                log_trace(
+                    "author.approval.submitted",
+                    chapter_number=chapter["number"],
+                    chapter_index=chapter["chapter_index"],
+                    approved_draft=edited_draft,
+                    qualification_status=qualification_status,
+                    review_status=review_status,
+                )
+                try:
+                    book_complete = approve_chapter(state, int(chapter["chapter_index"]))
+                    _record(state, "author_approved_chapter", f"chapter {chapter['number']}")
                     _save_state(project_dir, state)
                     _compile_approved(project_dir, state)
                     _write_archive(project_dir)
-                else:
-                    state["status"] = "ready"
-                    _save_state(project_dir, state)
-                st.rerun()
+                    if book_complete:
+                        _record(state, "book_completed", "all chapters approved")
+                        _save_state(project_dir, state)
+                        _compile_approved(project_dir, state)
+                        _write_archive(project_dir)
+                    else:
+                        state["status"] = "ready"
+                        _save_state(project_dir, state)
+                    st.rerun()
+                except Exception as exc:
+                    _log_exception(project_dir, state, "approve chapter and assemble manuscript", exc)
+                    st.error(f"Could not finish chapter approval: {exc}")
 
         chapter_tabs = st.tabs(["Research", "Qualification", "Diagram", "Review"])
         with chapter_tabs[0]:

@@ -4,10 +4,14 @@ from dotenv import load_dotenv
 import json
 import os
 import re
+import time
+import traceback
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from openai import OpenAI
+from trace_log import log_trace
 load_dotenv()
 
 client: OpenAI | None = None
@@ -77,18 +81,62 @@ def _get_client() -> OpenAI:
 
 def ask_agent(role: str, instructions: str, payload: str, web_search: bool = False) -> str:
     """Run one specialist role with a clear contract."""
+    call_id = uuid4().hex
+    model = model_for_agent(role)
+    request_instructions = f"You are the {role} in a book-authoring system. {instructions}"
     kwargs: dict[str, Any] = {
-        "model": model_for_agent(role),
-        "instructions": f"You are the {role} in a book-authoring system. {instructions}",
+        "model": model,
+        "instructions": request_instructions,
         "input": payload,
     }
     if web_search:
         kwargs["tools"] = [{"type": "web_search"}]
-    response = _get_client().responses.create(**kwargs)
-    result = _response_text(response)
-    if not result:
-        raise RuntimeError(f"{role} returned an empty response.")
-    return result
+    started = time.perf_counter()
+    log_trace(
+        "agent.request",
+        call_id=call_id,
+        role=role,
+        model=model,
+        instructions=request_instructions,
+        input=payload,
+        tools=kwargs.get("tools", []),
+    )
+    try:
+        response = _get_client().responses.create(**kwargs)
+        result = _response_text(response)
+        if not result:
+            raise RuntimeError(f"{role} returned an empty response.")
+        response_details = None
+        if hasattr(response, "model_dump"):
+            response_details = response.model_dump(mode="json")
+        usage = getattr(response, "usage", None)
+        if usage is not None and hasattr(usage, "model_dump"):
+            usage = usage.model_dump(mode="json")
+        log_trace(
+            "agent.response",
+            call_id=call_id,
+            role=role,
+            model=model,
+            response_id=getattr(response, "id", None),
+            status=getattr(response, "status", None),
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            usage=usage,
+            output=result,
+            response_details=response_details,
+        )
+        return result
+    except Exception as exc:
+        log_trace(
+            "agent.error",
+            call_id=call_id,
+            role=role,
+            model=model,
+            duration_ms=round((time.perf_counter() - started) * 1000, 2),
+            exception_type=type(exc).__name__,
+            error=str(exc),
+            traceback=traceback.format_exc(),
+        )
+        raise
 
 
 def ask_json_agent(role: str, instructions: str, payload: str, web_search: bool = False) -> dict:
@@ -102,6 +150,14 @@ def ask_json_agent(role: str, instructions: str, payload: str, web_search: bool 
     try:
         return json.loads(cleaned)
     except json.JSONDecodeError as exc:
+        log_trace(
+            "agent.json_parse_error",
+            role=role,
+            exception_type=type(exc).__name__,
+            error=str(exc),
+            traceback=traceback.format_exc(),
+            raw_output=raw,
+        )
         raise ValueError(f"{role} did not return valid JSON. Raw output:\n{raw}") from exc
 
 

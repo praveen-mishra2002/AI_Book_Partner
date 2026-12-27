@@ -89,7 +89,8 @@ Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before 
 
 Generated artifacts are stored under `workspace/<project-slug>/`:
 
-- `project_state.json` and `run_log.json`
+- `project_state.json` and `run_log.json` — resumable state and workflow milestones
+- `workflow_trace.jsonl` — detailed timestamped trace of agent calls, full prompts and outputs, model usage, author actions, artifact writes, and exception traces
 - `book_brief.md` and `outline.json`
 - `references/` — uploaded intent, concept, and original manuscript source files
 - `research/` — research dossiers and qualification reports
@@ -98,6 +99,8 @@ Generated artifacts are stored under `workspace/<project-slug>/`:
 - `reviews/` — AI review reports
 - `manuscript.docx` — chapters approved so far (final after all approvals)
 - `workspace/<project-slug>.zip` — portable project checkpoint archive
+
+`workspace/_application/workflow_trace.jsonl` captures project form submissions and validation failures that occur before a project folder exists. Detailed trace files contain full author inputs, uploaded text, model prompts, model responses, and error details. Project traces stay in the local project folder and are included in project ZIP archives. Treat the trace and ZIP as confidential manuscript material; they can grow substantially for long books. The configured API key value is not written to the trace, though secrets pasted into author-provided text can be logged as content.
 
 ## Configuration
 

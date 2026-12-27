@@ -104,7 +104,7 @@ Generated artifacts are stored under `workspace/<project-slug>/`:
 Set these in `.env`:
 
 - `OPENAI_API_KEY` — required
-- `MAX_REVISION_ROUNDS` — AI review revision attempts per chapter; defaults to `1`
+- `MAX_REVISION_ROUNDS` — AI review revision attempts per chapter; defaults to `3`
 - `MAX_RESEARCH_REFINEMENTS` — research improvements requested after qualification; defaults to `1`
 
 Agent model routing is centralized in [`agent_models.json`](agent_models.json). The default model is `gpt-6.2-sol`; technical and novelty review plus final editing use `gpt-6.2-astra`, and citation validation uses `gpt-6-luna`. Map an agent role to a model group there when adding or reclassifying agents. Unlisted roles use the default model.

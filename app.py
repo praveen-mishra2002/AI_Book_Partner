@@ -264,7 +264,7 @@ def _prepare_chapter(project_dir: Path, state: dict, chapter_index: int | None =
         pending["review"] = review_chapter(
             _chapter_brief(state, index), chapter_plan, pending["research"], pending["draft"], pending["qualification"],
         )
-        for _ in range(max(0, int(os.getenv("MAX_REVISION_ROUNDS", "1")))):
+        for _ in range(max(0, int(os.getenv("MAX_REVISION_ROUNDS", "3")))):
             if str(pending["review"].get("overall_status", "")).upper() == "PASS":
                 break
             pending["draft"] = revise_chapter(

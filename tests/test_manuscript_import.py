@@ -29,15 +29,22 @@ class ManuscriptImportTests(unittest.TestCase):
 
     def test_parses_docx_heading_styles(self):
         document = Document()
-        document.add_paragraph("Chapter 1: Foundations", style="Heading 1")
-        document.add_paragraph("Chapter body.")
+        document.add_paragraph("Chapter – 1: Foundations", style="Heading 1")
+        document.add_paragraph("First chapter body.")
+        document.add_paragraph("Chapter-2: Practice", style="Heading 1")
+        document.add_paragraph("Second chapter body.")
+        document.add_paragraph("Bibliography", style="Heading 1")
+        document.add_paragraph("References do not become a chapter.")
         buffer = BytesIO()
         document.save(buffer)
 
         parsed = parse_manuscript("draft.docx", buffer.getvalue())
 
         self.assertEqual(parsed["chapters"][0]["title"], "Foundations")
-        self.assertEqual(parsed["chapters"][0]["text"], "Chapter body.")
+        self.assertEqual(parsed["chapters"][0]["text"], "First chapter body.")
+        self.assertEqual(parsed["chapters"][1]["title"], "Practice")
+        self.assertEqual(parsed["chapters"][1]["text"], "Second chapter body.")
+        self.assertIn("References do not become a chapter.", parsed["back_matter"])
 
     def test_rejects_duplicate_or_missing_chapter_headings(self):
         with self.assertRaisesRegex(ValueError, "duplicate chapter numbers"):

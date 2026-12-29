@@ -8,9 +8,10 @@ from docx import Document
 
 
 CHAPTER_HEADING = re.compile(
-    r"^\s{0,3}(?:#{1,3}\s*)?chapter\s+(\d+)\s*(?:(?::|[.\-])\s*(.*?))?\s*$",
+    r"^\s{0,3}(?:#{1,3}\s*)?chapter\s*(?:[-‐‑‒–—]\s*)?(\d+)\s*(?:(?::|[.\-])\s*(.*?))?\s*$",
     re.IGNORECASE,
 )
+BACK_MATTER_HEADING = re.compile(r"^\s{0,3}#{1,3}\s*(?:bibliography|references)\s*$", re.IGNORECASE)
 MAX_MANUSCRIPT_BYTES = 20_000_000
 
 
@@ -49,8 +50,10 @@ def parse_manuscript(filename: str, raw: bytes) -> dict:
         raise ValueError("The manuscript does not contain readable text.")
 
     front_matter_lines: list[str] = []
+    back_matter_lines: list[str] = []
     chapters: list[dict] = []
     current: dict | None = None
+    in_back_matter = False
     for line in content.splitlines():
         match = CHAPTER_HEADING.match(line)
         if match:
@@ -60,6 +63,14 @@ def parse_manuscript(filename: str, raw: bytes) -> dict:
             number = int(match.group(1))
             title = (match.group(2) or "").strip()
             current = {"number": number, "title": title or f"Chapter {number}", "_lines": []}
+        elif current is not None and BACK_MATTER_HEADING.match(line):
+            current["text"] = "\n".join(current.pop("_lines")).strip()
+            chapters.append(current)
+            current = None
+            in_back_matter = True
+            back_matter_lines.append(line.lstrip("# ").strip())
+        elif in_back_matter:
+            back_matter_lines.append(line)
         elif current is None:
             front_matter_lines.append(line)
         else:
@@ -87,6 +98,7 @@ def parse_manuscript(filename: str, raw: bytes) -> dict:
     return {
         "filename": Path(filename).name,
         "front_matter": "\n".join(front_matter_lines).strip(),
+        "back_matter": "\n".join(back_matter_lines).strip(),
         "chapters": chapters,
     }
 

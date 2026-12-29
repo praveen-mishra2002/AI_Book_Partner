@@ -47,36 +47,82 @@ The chapter master is optional. If provided as a Word document with chapter numb
 ## Requirements
 
 - Python 3.11+
-- Node.js and npm
-- Mermaid CLI (`mmdc`)
+- Node.js 22.13+ and npm (the current Mermaid CLI requires this Node.js baseline)
+- Mermaid CLI (`mmdc`) available on `PATH`
 - OpenAI API key with access to a Responses API model and web search
 - Internet access for model calls, research, and source qualification
 
 ## Install
 
+Install Node.js LTS and npm first if they are missing. Use the [Node.js downloads page](https://nodejs.org/en/download) or the platform instructions below. The Mermaid CLI package is maintained in the [official Mermaid CLI repository](https://github.com/mermaid-js/mermaid-cli).
+
 ### Windows PowerShell
 
+If Node.js and npm are not installed, run this first, then close and reopen PowerShell:
+
 ```powershell
+winget install --id OpenJS.NodeJS.LTS --exact --source winget --accept-source-agreements --accept-package-agreements
+```
+
+If PowerShell cannot find `winget`, install Node.js LTS with the Windows installer from the [Node.js downloads page](https://nodejs.org/en/download). Then run the app setup:
+
+```powershell
+node --version
+npm --version
+npm install --global @mermaid-js/mermaid-cli
+
+# Make npm's global command folder available now and in future PowerShell sessions.
+$npmGlobalBin = (npm config get prefix).Trim()
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (($userPath -split ";") -notcontains $npmGlobalBin) {
+    $userPath = (($userPath.TrimEnd(";") + ";" + $npmGlobalBin).Trim(";"))
+    [Environment]::SetEnvironmentVariable("Path", $userPath, "User")
+}
+$env:Path = "$npmGlobalBin;$env:Path"
+mmdc --version
+
 if (-not (Test-Path .venv\Scripts\python.exe)) { py -m venv .venv }
 .venv\Scripts\python.exe -m pip install -r requirements.txt
-npm install -g @mermaid-js/mermaid-cli
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 # Add OPENAI_API_KEY to .env
 .venv\Scripts\python.exe -m streamlit run app.py
 ```
 
+If npm says Puppeteer's install script was skipped, allow that package script and rebuild it:
+
+```powershell
+npm config set allow-scripts puppeteer --location=user
+npm rebuild --global puppeteer
+```
+
 ### macOS / Linux
 
+Install Node.js LTS and npm with your OS package manager or a Node.js version manager first. Then use the same terminal to install Mermaid CLI and launch Streamlit so it inherits the npm global command path:
+
 ```bash
-test -x .venv/bin/python || python -m venv .venv
+node --version
+npm --version
+npm install --global @mermaid-js/mermaid-cli
+npm_bin="$(npm prefix --global)/bin"
+export PATH="$npm_bin:$PATH"
+command -v mmdc
+mmdc --version
+
+test -x .venv/bin/python || python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
-npm install -g @mermaid-js/mermaid-cli
 [ -f .env ] || cp .env.example .env
 # Add OPENAI_API_KEY to .env
 .venv/bin/python -m streamlit run app.py
 ```
 
-Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before preparing a chapter so it does not spend API calls on a workflow that cannot render figures.
+If npm reports that Puppeteer's install script was skipped, allow the script for Puppeteer and rebuild it:
+
+```bash
+npm config set allow-scripts puppeteer --location=user
+npm rebuild --global puppeteer
+```
+
+The app checks for `mmdc` before preparing a chapter so it does not spend API calls on a workflow that cannot render figures. If Node.js, npm, or Mermaid CLI was just installed, restart the terminal and Streamlit app after updating `PATH`.
 
 ## Use
 

@@ -48,6 +48,7 @@ from workflow_state import (  # noqa: E402
     has_prepared_chapter,
     qualification_needs_refinement,
     seed_imported_chapters,
+    seed_skipped_chapters,
     validate_outline,
 )
 from trace_log import log_trace, set_trace_context  # noqa: E402
@@ -242,6 +243,8 @@ def _create_plan(project_dir: Path, state: dict) -> None:
         state["chapters"] = seed_imported_chapters(
             outline, manuscript, int(state.get("start_chapter", 1)),
         )
+    elif master_chapters and int(state.get("start_chapter", 1)) > 1:
+        state["chapters"] = seed_skipped_chapters(outline, int(state["start_chapter"]))
     state["status"] = "ready"
     _save_text_artifact(project_dir / "outline.json", json.dumps(outline, ensure_ascii=False, indent=2), "outline")
     _record(state, "outline", "complete")
@@ -471,17 +474,25 @@ with st.sidebar:
         tone = st.selectbox(
             "Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
         )
-        chapter_count = len(chapter_master["chapters"]) if chapter_master else 1
-        st.caption(f"Chapter count comes from the chapter master: {chapter_count}.")
+        if chapter_master:
+            chapter_count = len(chapter_master["chapters"])
+            st.caption(f"Chapter count comes from the chapter master: {chapter_count}.")
+        else:
+            chapter_count = st.slider("Number of chapters", 1, 50, 32)
         manuscript_upload = st.file_uploader(
             "Existing manuscript (optional)", type=["txt", "md", "docx"],
             help="Use numbered headings such as 'Chapter 1: Introduction'. Existing chapter text can be reviewed and continued.",
         )
         start_chapter = st.selectbox(
-            "First chapter for AI work", range(1, chapter_count + 1), index=0,
-            disabled=manuscript_upload is None,
-            help="Earlier uploaded chapters are kept as approved. Uploaded chapters from this point onward become starting drafts.",
-        )
+            "Chapter to start from" if chapter_master else "First chapter for AI work",
+            range(1, chapter_count + 1), index=0,
+            disabled=chapter_master is None and manuscript_upload is None,
+            help=(
+                "Earlier chapters are skipped when no manuscript is uploaded."
+                if chapter_master else
+                "Earlier uploaded chapters are kept as approved. Uploaded chapters from this point onward become starting drafts."
+            ),
+        ) if chapter_master or manuscript_upload is not None else 1
         intent_upload = st.file_uploader(
             "Intent chapter source (optional)", type=["txt", "md", "docx"],
             help="Upload the chapter or notes that explain the book's intent.",
@@ -492,7 +503,6 @@ with st.sidebar:
         )
         start_button = st.form_submit_button(
             "Create book project", type="primary", use_container_width=True,
-            disabled=chapter_master is None,
         )
 
     model_groups = configured_models()
@@ -656,7 +666,7 @@ if active_project_dir:
         planned = state["outline"].get("chapters", [])
         prepared_indices = {
             int(chapter.get("chapter_index", position)) for position, chapter in enumerate(state.get("chapters", []))
-            if chapter.get("status") in {"awaiting_author", "approved"}
+            if chapter.get("status") in {"awaiting_author", "approved", "skipped"}
         }
         available = [(i, item) for i, item in enumerate(planned) if i not in prepared_indices]
         if available:
@@ -683,7 +693,7 @@ if active_project_dir:
                     _log_exception(project_dir, state, "prepare chapter", exc)
                     st.error(f"Chapter preparation stopped. The checkpoint is saved: {exc}")
         else:
-            st.success("Every chapter has been prepared and approved.")
+            st.success("Every chapter from your selected starting point has been prepared and approved.")
 
     if current_is_prepared:
         chapter = next(item for item in state["chapters"] if item.get("status") == "awaiting_author")

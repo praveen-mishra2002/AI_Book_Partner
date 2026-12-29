@@ -67,6 +67,22 @@ def seed_imported_chapters(
     return imported
 
 
+def seed_skipped_chapters(outline: dict[str, Any], start_chapter: int) -> list[dict[str, Any]]:
+    """Mark master chapters before the selected start point as intentionally skipped."""
+    return [
+        {
+            "chapter_index": index,
+            "number": int(chapter.get("number", index + 1)),
+            "title": str(chapter.get("title", f"Chapter {index + 1}")),
+            "chapter_plan": chapter,
+            "draft": "",
+            "source": "chapter_master",
+            "status": "skipped",
+        }
+        for index, chapter in enumerate(outline.get("chapters", [])[: max(0, start_chapter - 1)])
+    ]
+
+
 def qualification_needs_refinement(
     qualification: dict[str, Any], completed_refinements: int, max_refinements: int,
 ) -> bool:
@@ -97,7 +113,7 @@ def approve_chapter(state: dict[str, Any], chapter_index: int, finished_at: str 
     chapter["status"] = "approved"
     approved_indices = {
         int(item.get("chapter_index", position)) for position, item in enumerate(chapters)
-        if isinstance(item, dict) and item.get("status") == "approved"
+        if isinstance(item, dict) and item.get("status") in {"approved", "skipped"}
     }
     next_index = next((i for i in range(len(outline_chapters)) if i not in approved_indices), len(outline_chapters))
     state["next_chapter_index"] = next_index

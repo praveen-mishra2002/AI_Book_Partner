@@ -4,6 +4,7 @@ from workflow_state import (
     approve_chapter,
     has_prepared_chapter,
     qualification_needs_refinement,
+    seed_skipped_chapters,
     validate_outline,
 )
 
@@ -29,6 +30,23 @@ class WorkflowStateTests(unittest.TestCase):
         self.assertTrue(qualification_needs_refinement({"overall_status": "REVISE"}, 0, 1))
         self.assertFalse(qualification_needs_refinement({"overall_status": "REVISE"}, 1, 1))
         self.assertFalse(qualification_needs_refinement({"overall_status": "PASS"}, 0, 1))
+
+    def test_master_start_chapter_skips_prior_chapters_and_advances_from_selection(self):
+        outline = {"chapters": [
+            {"number": 1, "title": "One"},
+            {"number": 2, "title": "Two"},
+            {"number": 3, "title": "Three"},
+        ]}
+        skipped = seed_skipped_chapters(outline, 2)
+        self.assertEqual([(chapter["chapter_index"], chapter["status"]) for chapter in skipped], [(0, "skipped")])
+        state = {
+            "next_chapter_index": 1,
+            "status": "awaiting_author",
+            "outline": outline,
+            "chapters": skipped + [{"chapter_index": 1, "number": 2, "status": "awaiting_author"}],
+        }
+        self.assertFalse(approve_chapter(state, 1))
+        self.assertEqual(state["next_chapter_index"], 2)
 
     def test_only_current_prepared_chapter_can_be_approved(self):
         state = self.make_state()

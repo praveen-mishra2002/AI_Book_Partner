@@ -50,6 +50,7 @@ from workflow_state import (  # noqa: E402
     validate_outline,
 )
 from trace_log import log_trace, set_trace_context  # noqa: E402
+from project_storage import create_project_dir  # noqa: E402
 
 STATE_FILE = "project_state.json"
 set_trace_context(WORKSPACE / "_application", project_id="application")
@@ -117,18 +118,6 @@ def _save_text_artifact(path: Path, content: str, artifact_type: str) -> None:
         bytes=path.stat().st_size,
         characters=len(content),
     )
-
-
-def _create_project_dir(title: str) -> Path:
-    WORKSPACE.mkdir(parents=True, exist_ok=True)
-    slug = safe_slug(title)
-    project_dir = WORKSPACE / slug
-    if project_dir.exists():
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
-        project_dir = WORKSPACE / f"{slug}-{stamp}"
-    for folder in ("research", "chapters", "diagrams", "reviews"):
-        (project_dir / folder).mkdir(parents=True, exist_ok=True)
-    return project_dir
 
 
 def _write_archive(project_dir: Path) -> Path:
@@ -538,7 +527,7 @@ if start_button:
         _log_exception(None, None, "project input parsing", exc)
         st.error(f"Could not read uploaded book material: {exc}")
         st.stop()
-    project_dir = _create_project_dir(title)
+    project_dir = create_project_dir(WORKSPACE, title, safe_slug)
     state = {
         "schema_version": 3,
         "title": title.strip(),

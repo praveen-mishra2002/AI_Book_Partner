@@ -94,7 +94,7 @@ Generated artifacts are stored under `workspace/<project-slug>/`:
 - `project_state.json` and `run_log.json` — resumable state and workflow milestones
 - `workflow_trace.jsonl` — detailed timestamped trace of agent calls, full prompts and outputs, model usage, author actions, artifact writes, and exception traces
 - `book_brief.md` and `outline.json`
-- `references/` — uploaded intent, concept, and original manuscript source files
+- `references/` ? original existing manuscript upload, when supplied
 - `research/` — research dossiers and qualification reports
 - `chapters/` — chapter drafts
 - `diagrams/` — Mermaid source and rendered PNGs

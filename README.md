@@ -80,7 +80,7 @@ Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before 
 
 ## Use
 
-1. Enter Working Title, Book Purpose and Concept, Research Domain and Subject, Target Audience, Writing Style, and Number of chapters. Then optionally upload an Existing Manuscript (TXT, Markdown, or DOCX; up to 20 MB) and a Chapter Master DOCX (up to 2 MB). A supplied master persists under `workspace/` until replaced and asks you to choose the starting chapter. Without a master, the chapter count drives the standard outline. With an existing manuscript, use numbered `Chapter N: Title` headings and choose the first chapter for AI work; the app checks that all earlier chapters are present.
+1. Enter Working Title, Book Purpose and Concept, Research Domain and Subject, Target Audience, Writing Style, and Number of chapters. Then optionally upload an Existing Manuscript (TXT, Markdown, or DOCX; up to 20 MB) and a Chapter Master DOCX (up to 2 MB). A supplied master persists under `workspace/` until replaced and asks you to choose the starting chapter. Without a master, the chapter count drives the standard outline. With an existing manuscript, use numbered `Chapter N: Title` headings (including `Chapter ? N: Title`) and choose the first chapter for AI work; the app checks that all earlier chapters are present.
 2. Click **Create Project Book**. The app generates the brief and outline.
 3. Choose any unapproved chapter and click **Prepare chapter for review**. Imported text is used as the chapter's initial draft; chapters without imported text are drafted by the writer agent. The agents research, qualify, review, and diagram each chapter using the existing workflow safeguards.
 4. Verify the chapter draft, research dossier, qualification report, rendered diagram, and AI review. Edit the text and choose **Save edits and re-review**, request changes with **Apply feedback and re-review**, or approve the chapter.
@@ -122,6 +122,6 @@ Restart Streamlit after changing `.env`. The API client is initialized when firs
 - AI reviews cannot determine plagiarism or legal originality. Use a licensed similarity service when your publication process requires one.
 - Source discovery can be incomplete or stale. Verify citations and claims before publication.
 - The DOCX renderer supports basic Markdown headings, lists, bold text, and embedded PNG diagrams. Complex Markdown tables and rich formatting are not fully supported.
-- Manuscript import recognizes numbered chapter headings in paragraphs. DOCX tables, images, and complex layout are not imported into chapter text; the original upload is preserved in the project ZIP.
+- Manuscript import recognizes numbered chapter headings such as `Chapter ? 1: Title` in paragraphs and separates a trailing Bibliography or References section from the final chapter. DOCX tables, images, and complex layout are not imported into chapter text; the original upload is preserved in the project ZIP.
 - Project state is local JSON and files. This MVP is intended for one local author, not concurrent multi-user editing.
 - Do not submit confidential or unpublished material unless your data-handling requirements and API settings permit it.

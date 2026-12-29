@@ -8,11 +8,15 @@ from typing import Any
 
 from docx import Document
 
+MAX_CHAPTER_MASTER_BYTES = 2_000_000
+
 
 def parse_chapter_master(raw: bytes, filename: str = "chapter_master.docx") -> dict[str, Any]:
     """Read chapter metadata from a DOCX table with a labeled header row."""
     if Path(filename).suffix.lower() != ".docx":
         raise ValueError("Chapter master must be uploaded as a Word .docx document.")
+    if len(raw) > MAX_CHAPTER_MASTER_BYTES:
+        raise ValueError(f"{filename} is larger than the 2 MB chapter master limit.")
     try:
         document = Document(BytesIO(raw))
     except Exception as exc:

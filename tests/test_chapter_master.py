@@ -5,7 +5,12 @@ from pathlib import Path
 
 from docx import Document
 
-from chapter_master import load_chapter_master, parse_chapter_master, save_chapter_master
+from chapter_master import (
+    MAX_CHAPTER_MASTER_BYTES,
+    load_chapter_master,
+    parse_chapter_master,
+    save_chapter_master,
+)
 
 
 def make_master(rows):
@@ -34,6 +39,10 @@ class ChapterMasterTests(unittest.TestCase):
             parse_chapter_master(make_master([(1, "Foundations", "Explain the need", "")]))
         with self.assertRaisesRegex(ValueError, "start at 1"):
             parse_chapter_master(make_master([(2, "Foundations", "Intent", "Concept")]))
+
+    def test_rejects_chapter_master_larger_than_two_mb(self):
+        with self.assertRaisesRegex(ValueError, "2 MB chapter master limit"):
+            parse_chapter_master(b"x" * (MAX_CHAPTER_MASTER_BYTES + 1))
 
     def test_saved_master_persists_and_new_upload_replaces_it(self):
         with tempfile.TemporaryDirectory() as directory:

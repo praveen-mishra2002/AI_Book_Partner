@@ -5,13 +5,11 @@ import os
 import re
 import traceback
 import zipfile
-from io import BytesIO
 from datetime import datetime, timezone
 from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
-from docx import Document
 
 ROOT = Path(__file__).parent
 WORKSPACE = ROOT / "workspace"
@@ -142,25 +140,6 @@ def _write_archive(project_dir: Path) -> Path:
                 archive.write(file_path, file_path.relative_to(project_dir.parent))
     log_trace("archive.write.completed", archive_path=archive_path, bytes=archive_path.stat().st_size)
     return archive_path
-
-
-def _read_author_material(upload) -> dict | None:
-    if upload is None:
-        return None
-    raw = upload.getvalue()
-    if len(raw) > 1_000_000:
-        raise ValueError(f"{upload.name} is larger than the 1 MB limit.")
-    suffix = Path(upload.name).suffix.lower()
-    if suffix in {".txt", ".md"}:
-        content = raw.decode("utf-8-sig").strip()
-    elif suffix == ".docx":
-        document = Document(BytesIO(raw))
-        content = "\n".join(paragraph.text for paragraph in document.paragraphs).strip()
-    else:
-        raise ValueError("Upload a .txt, .md, or .docx file.")
-    if not content:
-        raise ValueError(f"{upload.name} does not contain readable text.")
-    return {"filename": Path(upload.name).name, "text": content}
 
 
 def _chapter_brief(state: dict, chapter_index: int | None = None) -> str:
@@ -443,67 +422,60 @@ def _discover_projects() -> list[Path]:
 
 with st.sidebar:
     st.header("Start a book")
-    st.subheader("Chapter master")
-    chapter_master_upload = st.file_uploader(
-        "Upload or update chapter master (.docx)", type=["docx"], key="chapter_master_upload",
-        help="The saved chapter master is reused across app restarts until you upload a replacement.",
+    title = st.text_input("Working Title", "Synchronized Supply Chain AI, Resilience, Visibility and Future of Automotive Operations")
+    concept = st.text_area(
+        "Book Purpose and Concept",
+        "The book is written to identify the operational inefficiencies in Automotive supply chain and how AI can be used to control these inefficiencies. The book is meant to be a technical blueprint of how to use Agentic AI to help supply chain leaders take decisions.",
+        height=120,
+    )
+    research_domain = st.text_input("Research Domain and Subject", "Automotive Supply Chain operational inefficiency and AI")
+    audience = st.text_input("Target Audience", "Academia, Business Leaders, Supply chain leader, AI technology leaders")
+    tone = st.selectbox(
+        "Writing Style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
     )
     try:
         chapter_master = load_chapter_master(WORKSPACE)
-        if chapter_master_upload is not None:
-            chapter_master = save_chapter_master(
-                WORKSPACE, chapter_master_upload.name, chapter_master_upload.getvalue(),
-            )
-            st.success(f"Saved chapter master with {len(chapter_master['chapters'])} chapters.")
-        elif chapter_master:
-            st.caption(f"Persistent chapter master loaded: {chapter_master['filename']} ({len(chapter_master['chapters'])} chapters).")
-        else:
-            st.info("Upload a chapter master to start a book.")
     except (OSError, ValueError) as exc:
         chapter_master = None
         st.error(f"Could not load chapter master: {exc}")
-    with st.form("new_book_form"):
-        title = st.text_input("Working title", "Synchronized Supply Chain AI, Resilience, Visibility and Future of Automotive Operations")
-        concept = st.text_area(
-            "Book purpose and concept",
-            "The book is written to identify the operational inefficiencies in Automotive supply chain and how AI can be used to control these inefficiencies. The book is meant to be a technical blueprint of how to use Agentic AI to help supply chain leaders take decisions.",
-            height=120,
-        )
-        research_domain = st.text_input("Research domain and subject", "Automotive Supply Chain operational inefficiency and AI")
-        audience = st.text_input("Target audience", "Academia, Business Leaders, Supply chain leader, AI technology leaders")
-        tone = st.selectbox(
-            "Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
-        )
-        if chapter_master:
+    if chapter_master:
+        chapter_count = len(chapter_master["chapters"])
+        st.number_input("Number of chapters", min_value=1, max_value=max(50, chapter_count), value=chapter_count, disabled=True)
+    else:
+        chapter_count = st.slider("Number of chapters", 1, 50, 32)
+    manuscript_upload = st.file_uploader(
+        "Existing Manuscript (Optional)", type=["txt", "md", "docx"],
+        help="Use numbered headings such as 'Chapter 1: Title'. Existing chapter text can be reviewed and continued.",
+    )
+    chapter_master_upload = st.file_uploader(
+        "Chapter Master (Optional)", type=["docx"], key="chapter_master_upload",
+        help="Upload chapter number, name, intent, and concept. A saved master persists until replaced.",
+    )
+    if chapter_master_upload is not None:
+        try:
+            chapter_master = save_chapter_master(
+                WORKSPACE, chapter_master_upload.name, chapter_master_upload.getvalue(),
+            )
             chapter_count = len(chapter_master["chapters"])
-            st.caption(f"Chapter count comes from the chapter master: {chapter_count}.")
-        else:
-            chapter_count = st.slider("Number of chapters", 1, 50, 32)
-        manuscript_upload = st.file_uploader(
-            "Existing manuscript (optional)", type=["txt", "md", "docx"],
-            help="Use numbered headings such as 'Chapter 1: Introduction'. Existing chapter text can be reviewed and continued.",
-        )
-        start_chapter = st.selectbox(
+            st.success(f"Saved chapter master with {chapter_count} chapters.")
+        except (OSError, ValueError) as exc:
+            chapter_master = None
+            st.error(f"Could not save chapter master: {exc}")
+    elif chapter_master:
+        st.caption(f"Persistent chapter master loaded: {chapter_master['filename']} ({chapter_count} chapters).")
+    start_chapter = (
+        st.selectbox(
             "Chapter to start from" if chapter_master else "First chapter for AI work",
             range(1, chapter_count + 1), index=0,
-            disabled=chapter_master is None and manuscript_upload is None,
             help=(
                 "Earlier chapters are skipped when no manuscript is uploaded."
                 if chapter_master else
                 "Earlier uploaded chapters are kept as approved. Uploaded chapters from this point onward become starting drafts."
             ),
-        ) if chapter_master or manuscript_upload is not None else 1
-        intent_upload = st.file_uploader(
-            "Intent chapter source (optional)", type=["txt", "md", "docx"],
-            help="Upload the chapter or notes that explain the book's intent.",
         )
-        concept_upload = st.file_uploader(
-            "Concept chapter source (optional)", type=["txt", "md", "docx"],
-            help="Upload the chapter or notes that explain the book's concept.",
-        )
-        start_button = st.form_submit_button(
-            "Create book project", type="primary", use_container_width=True,
-        )
+        if chapter_master or manuscript_upload is not None else 1
+    )
+    start_button = st.button("Create Project Book", type="primary", use_container_width=True)
 
     model_groups = configured_models()
     st.caption(
@@ -547,8 +519,6 @@ if start_button:
         "chapter_count": chapter_count,
         "chapter_master": chapter_master,
         "start_chapter": start_chapter,
-        "intent_upload": {"name": intent_upload.name, "bytes": len(intent_upload.getvalue())} if intent_upload else None,
-        "concept_upload": {"name": concept_upload.name, "bytes": len(concept_upload.getvalue())} if concept_upload else None,
         "manuscript_upload": {"name": manuscript_upload.name, "bytes": len(manuscript_upload.getvalue())} if manuscript_upload else None,
     }
     log_trace("project.create.submitted", inputs=submitted_inputs)
@@ -557,11 +527,7 @@ if start_button:
         st.error("Please provide a working title, book concept, and research domain/subject.")
         st.stop()
     try:
-        author_material = {
-            label: material for label, upload in (
-                ("intent", intent_upload), ("concept", concept_upload),
-            ) if (material := _read_author_material(upload)) is not None
-        }
+        author_material = {}
         existing_manuscript = None
         if manuscript_upload is not None:
             manuscript_bytes = manuscript_upload.getvalue()
@@ -609,9 +575,6 @@ if start_button:
             "existing_manuscript": existing_manuscript,
         },
     )
-    for label, material in author_material.items():
-        save_text(project_dir / "references" / f"{label}-{Path(material['filename']).name}", material["text"])
-        log_trace("artifact.saved", artifact_type="author_reference", path=project_dir / "references" / f"{label}-{Path(material['filename']).name}", bytes=(project_dir / "references" / f"{label}-{Path(material['filename']).name}").stat().st_size)
     if existing_manuscript is not None:
         original_path = project_dir / "references" / f"existing-manuscript-{Path(existing_manuscript['filename']).name}"
         original_path.write_bytes(manuscript_upload.getvalue())

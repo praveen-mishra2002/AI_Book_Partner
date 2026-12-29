@@ -3,7 +3,12 @@ from io import BytesIO
 
 from docx import Document
 
-from manuscript_import import parse_manuscript, validate_manuscript_start
+from manuscript_import import (
+    MAX_MANUSCRIPT_BYTES,
+    parse_manuscript,
+    validate_manuscript_size,
+    validate_manuscript_start,
+)
 from workflow_state import seed_imported_chapters, validate_outline
 
 
@@ -50,6 +55,11 @@ class ManuscriptImportTests(unittest.TestCase):
             validate_manuscript_start(manuscript, 5, 4)
         with self.assertRaisesRegex(ValueError, "above the requested total"):
             validate_manuscript_start(manuscript, 2, 1)
+
+    def test_manuscript_upload_limit_is_twenty_mb(self):
+        validate_manuscript_size("book.docx", b"x" * MAX_MANUSCRIPT_BYTES)
+        with self.assertRaisesRegex(ValueError, "20 MB manuscript limit"):
+            validate_manuscript_size("book.docx", b"x" * (MAX_MANUSCRIPT_BYTES + 1))
 
     def test_outline_keeps_uploaded_titles_and_seeds_prior_chapters(self):
         outline = {"chapters": [

@@ -11,6 +11,13 @@ CHAPTER_HEADING = re.compile(
     r"^\s{0,3}(?:#{1,3}\s*)?chapter\s+(\d+)\s*(?:(?::|[.\-])\s*(.*?))?\s*$",
     re.IGNORECASE,
 )
+MAX_MANUSCRIPT_BYTES = 20_000_000
+
+
+def validate_manuscript_size(filename: str, raw: bytes) -> None:
+    """Reject manuscript uploads larger than the configured 20 MB limit."""
+    if len(raw) > MAX_MANUSCRIPT_BYTES:
+        raise ValueError(f"{filename} is larger than the 20 MB manuscript limit.")
 
 
 def _read_upload(filename: str, raw: bytes) -> str:

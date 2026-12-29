@@ -39,7 +39,7 @@ from book_agents import (  # noqa: E402
 )
 from diagram_renderer import ensure_mermaid_cli, render_mermaid  # noqa: E402
 from manuscript import compile_docx  # noqa: E402
-from manuscript_import import parse_manuscript, validate_manuscript_start  # noqa: E402
+from manuscript_import import parse_manuscript, validate_manuscript_size, validate_manuscript_start  # noqa: E402
 from chapter_master import load_chapter_master, save_chapter_master  # noqa: E402
 from workflow_state import (  # noqa: E402
     approve_chapter,
@@ -445,11 +445,11 @@ with st.sidebar:
         chapter_count = st.slider("Number of chapters", 1, 50, 32)
     manuscript_upload = st.file_uploader(
         "Existing Manuscript (Optional)", type=["txt", "md", "docx"],
-        help="Use numbered headings such as 'Chapter 1: Title'. Existing chapter text can be reviewed and continued.",
+        help="Up to 20 MB. Use numbered headings such as 'Chapter 1: Title'. Existing chapter text can be reviewed and continued.",
     )
     chapter_master_upload = st.file_uploader(
         "Chapter Master (Optional)", type=["docx"], key="chapter_master_upload",
-        help="Upload chapter number, name, intent, and concept. A saved master persists until replaced.",
+        help="Up to 2 MB. Upload chapter number, name, intent, and concept. A saved master persists until replaced.",
     )
     if chapter_master_upload is not None:
         try:
@@ -531,8 +531,7 @@ if start_button:
         existing_manuscript = None
         if manuscript_upload is not None:
             manuscript_bytes = manuscript_upload.getvalue()
-            if len(manuscript_bytes) > 10_000_000:
-                raise ValueError(f"{manuscript_upload.name} is larger than the 10 MB manuscript limit.")
+            validate_manuscript_size(manuscript_upload.name, manuscript_bytes)
             existing_manuscript = parse_manuscript(manuscript_upload.name, manuscript_bytes)
             validate_manuscript_start(existing_manuscript, chapter_count, int(start_chapter))
     except (ValueError, UnicodeDecodeError) as exc:

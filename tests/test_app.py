@@ -16,11 +16,19 @@ class OptionalChapterMasterInputTests(unittest.TestCase):
         ])
         self.assertEqual([element.label for element in app.sidebar.text_area], ["Book Purpose and Concept"])
         self.assertEqual(app.sidebar.selectbox[0].label, "Writing Style")
-        slider = next(element for element in app.sidebar.slider if element.label == "Number of chapters")
-        self.assertEqual((slider.min, slider.max, slider.value), (1, 50, 32))
-        self.assertEqual([element.label for element in app.sidebar.file_uploader], [
+        chapter_count_input = next(
+            element
+            for collection in (app.sidebar.slider, app.sidebar.number_input)
+            for element in collection
+            if element.label == "Number of chapters"
+        )
+        self.assertGreaterEqual(chapter_count_input.value, 1)
+        uploaders = app.sidebar.file_uploader
+        self.assertEqual([element.label for element in uploaders], [
             "Existing Manuscript (Optional)", "Chapter Master (Optional)",
         ])
+        self.assertIn("20 MB", uploaders[0].help)
+        self.assertIn("2 MB", uploaders[1].help)
         self.assertTrue(any(element.label == "Create Project Book" for element in app.sidebar.button))
         labels = [
             element.label

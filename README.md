@@ -42,7 +42,7 @@ Book Director -> Book Architect
 
 Each specialist is a separately prompted function coordinated by a deterministic Python workflow. Research qualification independently checks source identity and claim support with web search, then returns findings to the researcher for a bounded refinement attempt. A non-passing qualification is shown to the author and remains a visible publication risk.
 
-The application stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. After the outline is ready, the author chooses any unapproved chapter to prepare. Optional intent and concept source chapters can be uploaded as TXT, Markdown, or DOCX and are saved with the project. An existing manuscript can also be uploaded in those formats. Use numbered headings such as `Chapter 1: Introduction`, then choose the first chapter for AI work. Earlier chapters are retained as approved; chapter text at and after the selected chapter is kept as a starting draft and goes through the normal research, qualification, review, and author approval checkpoints. Missing later chapters are drafted by the writer agent. The outline preserves imported chapter numbers and titles. Saved projects can be resumed from the sidebar after restarting Streamlit.
+The author uploads a chapter master as a Word document with chapter number, chapter name, intent, and concept columns. The app saves the original document and parsed chapter data under `workspace/` and reuses them after restart until the author uploads an update. Project chapter count and outline names come from the chapter master; the selected chapter's intent and concept are included in agent context. After the outline is ready, the author chooses which available chapter to develop. The application also stores a `project_state.json` checkpoint and individual artifacts after each workflow stage. Optional intent and concept source chapters can be uploaded as TXT, Markdown, or DOCX and are saved with the project. An existing manuscript can also be uploaded in those formats. Use numbered headings such as `Chapter 1: Introduction`, then choose the first chapter for AI work. Earlier chapters are retained as approved; chapter text at and after the selected chapter is kept as a starting draft and goes through the normal research, qualification, review, and author approval checkpoints. Missing later chapters are drafted by the writer agent. Saved projects can be resumed from the sidebar after restarting Streamlit.
 
 ## Requirements
 
@@ -80,7 +80,7 @@ Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before 
 
 ## Use
 
-1. Enter the working title, book purpose/concept, research domain and subject, audience, tone, and chapter count. Optionally upload intent and concept source chapters or notes (TXT, Markdown, or DOCX; up to 1 MB each). To continue an existing book, upload its manuscript (TXT, Markdown, or DOCX; up to 10 MB) with numbered `Chapter N: Title` headings and choose the first chapter for AI work. The app checks that all earlier chapters are present.
+1. Upload the chapter master DOCX with chapter number, chapter name, intent, and concept. This upload persists under `workspace/` and remains active until replaced. Enter the working title, book purpose/concept, research domain and subject, audience, and tone. Optionally upload intent and concept source chapters or notes (TXT, Markdown, or DOCX; up to 1 MB each). To continue an existing book, upload its manuscript (TXT, Markdown, or DOCX; up to 10 MB) with numbered `Chapter N: Title` headings and choose the first chapter for AI work. The app checks that all earlier chapters are present.
 2. Click **Create book project**. The app generates the brief and outline.
 3. Choose any unapproved chapter and click **Prepare chapter for review**. Imported text is used as the chapter's initial draft; chapters without imported text are drafted by the writer agent. The agents research, qualify, review, and diagram each chapter using the existing workflow safeguards.
 4. Verify the chapter draft, research dossier, qualification report, rendered diagram, and AI review. Edit the text and choose **Save edits and re-review**, request changes with **Apply feedback and re-review**, or approve the chapter.
@@ -88,6 +88,8 @@ Mermaid CLI must be available as `mmdc` on `PATH`. The app checks for it before 
 6. To continue later, choose the saved project in the sidebar and click **Resume selected project**.
 
 Generated artifacts are stored under `workspace/<project-slug>/`:
+
+- `workspace/chapter_master.docx` and `workspace/chapter_master.json` — persistent original and parsed chapter master, reused until updated
 
 - `project_state.json` and `run_log.json` — resumable state and workflow milestones
 - `workflow_trace.jsonl` — detailed timestamped trace of agent calls, full prompts and outputs, model usage, author actions, artifact writes, and exception traces

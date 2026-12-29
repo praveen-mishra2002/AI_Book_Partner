@@ -42,6 +42,7 @@ from book_agents import (  # noqa: E402
 from diagram_renderer import ensure_mermaid_cli, render_mermaid  # noqa: E402
 from manuscript import compile_docx  # noqa: E402
 from manuscript_import import parse_manuscript, validate_manuscript_start  # noqa: E402
+from chapter_master import load_chapter_master, save_chapter_master  # noqa: E402
 from workflow_state import (  # noqa: E402
     approve_chapter,
     has_prepared_chapter,
@@ -169,6 +170,16 @@ def _chapter_brief(state: dict, chapter_index: int | None = None) -> str:
         if material and material.get("text"):
             context.append(f"{label.title()} source material ({material.get('filename', 'uploaded file')}):\n{material['text']}")
     result = state["brief"]
+    if chapter_index is not None:
+        master_chapters = state.get("chapter_master", {}).get("chapters", [])
+        if chapter_index < len(master_chapters):
+            master_chapter = master_chapters[chapter_index]
+            result += (
+                f"\n\nChapter master for Chapter {master_chapter['number']}: {master_chapter['name']}\n"
+                f"Author intent: {master_chapter['intent']}\n"
+                f"Author concept: {master_chapter['concept']}\n"
+                "Follow this chapter-specific intent and concept when researching, outlining, and drafting."
+            )
     if context:
         result += (
             "\n\nAuthor-provided source material. Preserve the author's intent and use this as context, "
@@ -216,6 +227,16 @@ def _create_plan(project_dir: Path, state: dict) -> None:
     existing_chapters = manuscript.get("chapters", []) if manuscript else []
     outline = create_outline(brief, state["chapter_count"], existing_chapters)
     validate_outline(outline, state["chapter_count"], existing_chapters)
+    master_chapters = state.get("chapter_master", {}).get("chapters", [])
+    if master_chapters:
+        for index, master_chapter in enumerate(master_chapters):
+            outline["chapters"][index].update({
+                "number": master_chapter["number"],
+                "title": master_chapter["name"],
+                "intent": master_chapter["intent"],
+                "concept": master_chapter["concept"],
+                "purpose": master_chapter["intent"],
+            })
     state["outline"] = outline
     if manuscript:
         state["chapters"] = seed_imported_chapters(
@@ -419,6 +440,25 @@ def _discover_projects() -> list[Path]:
 
 with st.sidebar:
     st.header("Start a book")
+    st.subheader("Chapter master")
+    chapter_master_upload = st.file_uploader(
+        "Upload or update chapter master (.docx)", type=["docx"], key="chapter_master_upload",
+        help="The saved chapter master is reused across app restarts until you upload a replacement.",
+    )
+    try:
+        chapter_master = load_chapter_master(WORKSPACE)
+        if chapter_master_upload is not None:
+            chapter_master = save_chapter_master(
+                WORKSPACE, chapter_master_upload.name, chapter_master_upload.getvalue(),
+            )
+            st.success(f"Saved chapter master with {len(chapter_master['chapters'])} chapters.")
+        elif chapter_master:
+            st.caption(f"Persistent chapter master loaded: {chapter_master['filename']} ({len(chapter_master['chapters'])} chapters).")
+        else:
+            st.info("Upload a chapter master to start a book.")
+    except (OSError, ValueError) as exc:
+        chapter_master = None
+        st.error(f"Could not load chapter master: {exc}")
     with st.form("new_book_form"):
         title = st.text_input("Working title", "Synchronized Supply Chain AI, Resilience, Visibility and Future of Automotive Operations")
         concept = st.text_area(
@@ -431,7 +471,8 @@ with st.sidebar:
         tone = st.selectbox(
             "Writing style", ["Clear and practical", "Academic and evidence-led", "Conversational", "Technical handbook"],
         )
-        chapter_count = st.slider("Number of chapters", 1, 50, 32)
+        chapter_count = len(chapter_master["chapters"]) if chapter_master else 1
+        st.caption(f"Chapter count comes from the chapter master: {chapter_count}.")
         manuscript_upload = st.file_uploader(
             "Existing manuscript (optional)", type=["txt", "md", "docx"],
             help="Use numbered headings such as 'Chapter 1: Introduction'. Existing chapter text can be reviewed and continued.",
@@ -449,7 +490,10 @@ with st.sidebar:
             "Concept chapter source (optional)", type=["txt", "md", "docx"],
             help="Upload the chapter or notes that explain the book's concept.",
         )
-        start_button = st.form_submit_button("Create book project", type="primary", use_container_width=True)
+        start_button = st.form_submit_button(
+            "Create book project", type="primary", use_container_width=True,
+            disabled=chapter_master is None,
+        )
 
     model_groups = configured_models()
     st.caption(
@@ -491,6 +535,7 @@ if start_button:
         "audience": audience,
         "tone": tone,
         "chapter_count": chapter_count,
+        "chapter_master": chapter_master,
         "start_chapter": start_chapter,
         "intent_upload": {"name": intent_upload.name, "bytes": len(intent_upload.getvalue())} if intent_upload else None,
         "concept_upload": {"name": concept_upload.name, "bytes": len(concept_upload.getvalue())} if concept_upload else None,
@@ -520,7 +565,7 @@ if start_button:
         st.stop()
     project_dir = _create_project_dir(title)
     state = {
-        "schema_version": 2,
+        "schema_version": 3,
         "title": title.strip(),
         "concept": concept.strip(),
         "research_domain": research_domain.strip(),
@@ -536,6 +581,7 @@ if start_button:
         "start_chapter": int(start_chapter),
         "existing_manuscript": existing_manuscript,
         "author_material": author_material,
+        "chapter_master": chapter_master,
         "events": [],
     }
     set_trace_context(project_dir, project_id=project_dir.name)
@@ -614,14 +660,16 @@ if active_project_dir:
         }
         available = [(i, item) for i, item in enumerate(planned) if i not in prepared_indices]
         if available:
-            st.subheader("Choose a chapter to write")
+            st.subheader("Which chapter would you like to develop and write?")
             selected_index = st.selectbox(
                 "Chapter", [index for index, _ in available],
                 format_func=lambda index: f"Chapter {planned[index].get('number', index + 1)}: {planned[index].get('title', 'Untitled')}",
                 key=f"chapter_choice_{project_dir.name}",
             )
             selected_plan = planned[selected_index]
-            st.caption(selected_plan.get("purpose", ""))
+            st.caption(f"Intent: {selected_plan.get('intent', selected_plan.get('purpose', ''))}")
+            if selected_plan.get("concept"):
+                st.caption(f"Concept: {selected_plan['concept']}")
             if state.get("author_material"):
                 labels = ", ".join(key.title() for key in state["author_material"])
                 st.caption(f"Author source material available to the agents: {labels}.")
